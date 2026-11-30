@@ -153,9 +153,11 @@ class NitroEks:
             if deadline is not None:
                 message = ("Nitro EKS readiness read was not authorized" if error.code in (401, 403)
                            else "Nitro EKS readiness read failed")
-                raise ProviderFailure(message, "upstream_unavailable") from None
+                raise ProviderFailure(message, "upstream_unavailable", upstream_status=error.code, reason="access_rejected" if error.code in (401, 403) else "kubernetes_http_rejected", action="Check cluster access, Kubernetes RBAC, and resource state before retrying.") from None
             raise ProviderFailure("Nitro EKS API request failed; reconcile resource state before retrying",
-                                  "upstream_unavailable") from None
+                                  "upstream_unavailable", upstream_status=error.code,
+                                  reason="access_rejected" if error.code in (401, 403) else "kubernetes_http_rejected",
+                                  action="Check the selected cluster, namespace permissions, and resource state before retrying.") from None
         require(len(raw) <= LIMIT, "Nitro EKS response too large")
         try:
             result = json.loads(raw)

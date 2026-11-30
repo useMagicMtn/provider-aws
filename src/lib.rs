@@ -1,7 +1,8 @@
 //! AWS provider using an embedded adapter to the official Boto3 SDK.
 use anyhow::{Context, Result, bail, ensure};
 use magicmtn_sdk::plugin::{
-    Capabilities, CredentialSpec, CredentialValues, ErrorCode, ProviderError,
+    Capabilities, CredentialSpec, CredentialValues, ErrorCode, ProviderDiagnostics, ProviderError,
+    ProviderFailure,
 };
 use magicmtn_sdk::{
     BoxFuture, ExecResult, InferenceBackend, InferenceDeployment, InferenceDeploymentBackend,
@@ -87,6 +88,38 @@ impl AwsProvider {
         Ok(account.to_owned())
     }
     async fn call(&self, request: Value) -> Result<Value> {
+        let operation = request
+            .get("operation")
+            .and_then(Value::as_str)
+            .filter(|value| {
+                [
+                    "verify_account",
+                    "configure",
+                    "prepare_image",
+                    "infer",
+                    "sandbox_create",
+                    "sandbox_status",
+                    "exec",
+                    "terminate",
+                    "suspend",
+                    "resume",
+                    "deployment_create",
+                    "deployment_start",
+                    "deployment_status",
+                    "deployment_stop",
+                    "deployment_delete",
+                ]
+                .contains(value)
+            })
+            .unwrap_or("adapter")
+            .to_owned();
+        self.call_inner(request).await.map_err(|error| {
+            if error.downcast_ref::<ProviderFailure>().is_some() { return error; }
+            let timeout = error.downcast_ref::<tokio::time::error::Elapsed>().is_some();
+            diagnostic(ErrorCode::UpstreamUnavailable, if timeout { "AWS adapter timed out; remote outcome may be unknown" } else { "AWS adapter failed before returning a valid response" }, if timeout { "adapter_timeout" } else { "adapter_failed" }, "Check the configured Python runtime and Boto3 installation, and inspect resource state before retrying.", Some(&operation))
+        })
+    }
+    async fn call_inner(&self, request: Value) -> Result<Value> {
         let mut child = Command::new(&self.python)
             .args(["-c", ADAPTER])
             .stdin(Stdio::piped())
@@ -114,23 +147,15 @@ impl AwsProvider {
             );
             let value: Value =
                 serde_json::from_slice(&bytes).context("invalid AWS adapter response")?;
-            if let Some(error) = value.get("error") {
-                let code = match error["code"].as_str() {
-                    Some("invalid_request") => ErrorCode::InvalidRequest,
-                    Some("unsupported_operation") => ErrorCode::UnsupportedOperation,
-                    _ => ErrorCode::UpstreamUnavailable,
-                };
-                return Err(ProviderError {
-                    code,
-                    retryable: false,
-                    message: error["message"]
-                        .as_str()
-                        .unwrap_or("AWS operation failed")
-                        .into(),
-                }
-                .into());
+            if let Some(failure) = value.get("failure") {
+                let failure: ProviderFailure = serde_json::from_value(failure.clone())?;
+                failure.validate()?;
+                return Err(failure.into());
             }
-            Ok(value)
+            value
+                .get("ok")
+                .cloned()
+                .context("invalid AWS adapter response envelope")
         })
         .await
         .context("AWS operation timed out; outcome may be unknown, reconcile before retrying")?
@@ -293,35 +318,57 @@ impl InferenceBackend for AwsProvider {
     fn infer<'a>(&'a self, request: &'a InferenceRequest) -> BoxFuture<'a, InferenceResponse> {
         Box::pin(async move {
             self.infer_inner(request).await.map_err(|error| {
-                if error.downcast_ref::<ProviderError>().is_some() {
+                if error.downcast_ref::<ProviderFailure>().is_some() {
                     error
                 } else {
-                    ProviderError {
-                        code: ErrorCode::InvalidRequest,
-                        retryable: false,
-                        message: "invalid AWS inference request".into(),
-                    }
-                    .into()
+                    diagnostic(ErrorCode::InvalidRequest, "invalid AWS inference request", "invalid_request", "Check the selected AWS service, model configuration, and supported chat parameters.", Some("infer"))
                 }
             })
         })
     }
 }
-fn unsupported(message: &str) -> anyhow::Error {
-    ProviderError {
-        code: ErrorCode::UnsupportedOperation,
-        retryable: false,
-        message: message.into(),
+fn diagnostic(
+    code: ErrorCode,
+    message: &str,
+    reason: &str,
+    action: &str,
+    operation: Option<&str>,
+) -> anyhow::Error {
+    ProviderFailure {
+        error: ProviderError {
+            code,
+            retryable: false,
+            message: message.into(),
+        },
+        diagnostics: ProviderDiagnostics {
+            reason: reason.into(),
+            upstream_status: None,
+            retry_after_ms: None,
+            action: Some(action.into()),
+            context: operation
+                .map(|value| std::collections::BTreeMap::from([("operation".into(), value.into())]))
+                .unwrap_or_default(),
+        },
     }
     .into()
 }
+fn unsupported(message: &str) -> anyhow::Error {
+    diagnostic(
+        ErrorCode::UnsupportedOperation,
+        message,
+        "unsupported_operation",
+        "Use an operation supported by the selected AWS backend and provider build.",
+        None,
+    )
+}
 fn upstream(message: &str) -> anyhow::Error {
-    ProviderError {
-        code: ErrorCode::UpstreamUnavailable,
-        retryable: false,
-        message: message.into(),
-    }
-    .into()
+    diagnostic(
+        ErrorCode::UpstreamUnavailable,
+        message,
+        "invalid_response",
+        "Check the endpoint response schema and supported inference configuration.",
+        Some("infer"),
+    )
 }
 
 impl AwsProvider {

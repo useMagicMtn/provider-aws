@@ -6,6 +6,9 @@ request, credential = json.load(sys.stdin)
 op = request['operation']
 if credential is not None:
     assert credential == {'AWS_ACCESS_KEY_ID': 'test-key', 'AWS_SECRET_ACCESS_KEY': 'test-secret'}
+if op == 'infer' and request['target'] == 'us.openai.error-fixture':
+    json.dump({'failure': {'error': {'code':'upstream_unavailable','retryable':False,'message':'AWS capacity exhausted'}, 'diagnostics': {'reason':'rate_limited','upstream_status':429,'retry_after_ms':30000,'action':'Reduce concurrency and inspect service quotas.','context':{'operation':'infer','aws_error_code':'ThrottlingException','request_id':'fixture-request'}}}}, sys.stdout)
+    raise SystemExit(0)
 if op == 'verify_account':
     assert credential == {'AWS_ACCESS_KEY_ID': 'test-key', 'AWS_SECRET_ACCESS_KEY': 'test-secret'}
     value = '123456789012'
@@ -43,4 +46,4 @@ elif op in ('deployment_start', 'deployment_status', 'deployment_stop'):
     value = {'resource':request['resource'],'model':'org/model','inference_model':request['resource']['provider_id'],'state':state,'ready_replicas':None}
 else:
     value = None
-json.dump(value, sys.stdout)
+json.dump({'ok': value}, sys.stdout)
