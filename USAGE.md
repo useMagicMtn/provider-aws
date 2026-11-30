@@ -22,13 +22,15 @@ Discovery does not start Python, read credentials, or call AWS. Credentials rema
 
 ## Provider credentials
 
-Registry packages declare protocol v2 and require a credential bundle with exactly `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`. Supply those string fields in a private JSON file to `magic --local provider configure aws --secret-file <path>`. The broker verifies the AWS account through signed STS `GetCallerIdentity`, pins its 12-digit account ID, encrypts the local bundle, and passes the admitted version through the provider's private startup frame. New operations use the rotated bundle when the broker publishes it. The provider uses those explicit keys for all Boto3 clients, including the STS role assumption used for Bedrock; it never falls back to ambient credentials in a broker session.
+Use a MagicMtn host with protocol v4 support for structured errors, including safe AWS error codes, request IDs, HTTP status, and recovery guidance. Legacy v1/v2 dispatch retains the original error envelope.
+
+Registry packages declare protocol v4 and require a credential bundle with exactly `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`. Supply those string fields in a private JSON file to `magic --local provider configure aws --secret-file <path>`. The broker verifies the AWS account through signed STS `GetCallerIdentity`, pins its 12-digit account ID, encrypts the local bundle, and passes the admitted version through the provider's private startup frame. New operations use the rotated bundle when the broker publishes it. The provider uses those explicit keys for all Boto3 clients, including the STS role assumption used for Bedrock; it never falls back to ambient credentials in a broker session.
 
 The current SDK credential declaration requires an exact set of non-empty fields. The broker bundle therefore supports access-key pairs, while temporary session credentials, profiles, and workload roles remain supported through direct library/CLI use and protocol v1's host chain. Configure the AWS region and service-specific non-secret settings on the connection. The Python interpreter with Boto3 must be available to the provider host; the broker host runs installed providers in an isolated environment. For a local MagicMtn host, set `MAGICMTN_AWS_PYTHON` to the absolute interpreter path and `MAGICMTN_AWS_KUBECTL` to the absolute `kubectl` path if it is not on the host PATH.
 
 ## SDK connection setup
 
-The provider implements the shared `ProviderSetup` contract. Account verification uses signed STS `GetCallerIdentity`. Configuration returns `ConfiguredConnection` with the stable account ID and nonsecret `MAGICMTN_AWS_*` settings. Workload startup constructs the adapter locally; explicit setup and verification perform the read-only service checks. Credentials arrive through the separate protocol v2 startup frame, while legacy v1 discovery and workload dispatch retain their existing interface.
+The provider implements the shared `ProviderSetup` contract. Account verification uses signed STS `GetCallerIdentity`. Configuration returns `ConfiguredConnection` with the stable account ID and nonsecret `MAGICMTN_AWS_*` settings. Workload startup constructs the adapter locally; explicit setup and verification perform the read-only service checks. Credentials arrive through the separate credential-aware startup frame, while legacy v1 discovery and workload dispatch retain their existing interface.
 
 Pass setup options through `magic provider configure aws --secret-file ./aws-credentials.json --option NAME=VALUE`:
 

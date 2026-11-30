@@ -1,6 +1,6 @@
 [package]
 name = "magicmtn-provider-aws"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 publish = false
 license = "Apache-2.0"
@@ -30,7 +30,7 @@ include = [
 ]
 
 [package.metadata.magicmtn]
-protocol-version = 2
+protocol-version = 4
 
 [[bin]]
 name = "magicmtn-provider-aws"

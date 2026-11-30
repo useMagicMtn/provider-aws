@@ -14,8 +14,9 @@ CREDENTIAL = None
 
 
 class ProviderFailure(Exception):
-    def __init__(self, message, code="invalid_request"):
+    def __init__(self, message, code="invalid_request", *, upstream_status=None, reason=None, action=None):
         self.message, self.code = message, code
+        self.upstream_status, self.reason, self.action = upstream_status, reason, action
 
 
 def require(condition, message):
@@ -399,8 +400,100 @@ def dispatch(request):
     raise ProviderFailure("unsupported operation", "unsupported_operation")
 
 
+def failure(error, operation):
+    """Retain AWS error metadata without forwarding exception or response text."""
+    known = {'verify_account', 'configure', 'prepare_image', 'infer', 'sandbox_create',
+             'sandbox_status', 'exec', 'terminate', 'suspend', 'resume',
+             'deployment_create', 'deployment_start', 'deployment_status', 'deployment_stop', 'deployment_delete'}
+    operation = operation if operation in known else 'adapter'
+    code, reason = 'upstream_unavailable', 'operation_failed'
+    message = 'AWS operation failed; the remote outcome may be unknown'
+    action = 'Inspect AWS service health and resource state before retrying; do not replay an uncertain operation.'
+    status, delay = None, None
+    context = {'operation': operation}
+    if isinstance(error, ProviderFailure):
+        code = error.code
+        message = error.message  # Only provider-authored guidance uses this exception.
+        reason = error.reason or {'invalid_request': 'request_invalid', 'unsupported_operation': 'unsupported_operation'}.get(code, 'resource_not_ready')
+        status = error.upstream_status
+        action = error.action or 'Check the selected AWS backend, configuration, IAM permissions, and resource lifecycle before retrying.'
+    elif isinstance(error, ImportError):
+        code, reason = 'invalid_request', 'dependency_missing'
+        message = 'AWS adapter dependency is unavailable'
+        action = 'Install provider-aws/requirements.txt in the Python environment selected by MAGICMTN_AWS_PYTHON.'
+    else:
+        try:
+            from botocore.exceptions import ClientError, NoCredentialsError, PartialCredentialsError, ConnectTimeoutError, ReadTimeoutError, EndpointConnectionError
+        except ImportError:
+            return failure(ImportError(), operation)
+        if isinstance(error, ClientError):
+            response = error.response
+            metadata = response.get('ResponseMetadata', {})
+            candidate = metadata.get('HTTPStatusCode')
+            if type(candidate) is int and 100 <= candidate <= 599:
+                status = candidate
+            aws_code = response.get('Error', {}).get('Code', '')
+            if isinstance(aws_code, str) and re.fullmatch(r'[A-Za-z0-9_.-]{1,64}', aws_code):
+                context['aws_error_code'] = aws_code
+            request_id = metadata.get('RequestId', '')
+            if isinstance(request_id, str) and re.fullmatch(r'[A-Za-z0-9_-]{1,128}', request_id):
+                context['request_id'] = request_id
+            headers = metadata.get('HTTPHeaders', {})
+            retry = headers.get('retry-after', '') if isinstance(headers, dict) else ''
+            if isinstance(retry, str) and retry.isascii() and retry.isdigit() and len(retry) <= 6 and int(retry) <= 604800:
+                delay = int(retry) * 1000
+            if status == 429 or aws_code in ('Throttling', 'ThrottlingException', 'TooManyRequestsException', 'RequestLimitExceeded', 'LimitExceededException'):
+                reason = 'rate_limited'
+                message = 'AWS service capacity or request limit exceeded'
+                action = 'Use the supplied retry delay, reduce concurrency, and inspect service quotas; check completion before replaying an operation.'
+            elif status in (401, 403) or aws_code in ('AccessDenied', 'AccessDeniedException', 'UnauthorizedOperation', 'InvalidClientTokenId', 'ExpiredToken', 'ExpiredTokenException'):
+                reason = 'access_rejected'
+                message = 'AWS rejected the credentials or IAM permissions'
+                action = 'Check credential expiry, the selected account and region, and IAM trust and service permissions; use the request ID when contacting AWS support.'
+            elif status == 404 or aws_code in ('ResourceNotFound', 'ResourceNotFoundException', 'NotFoundException'):
+                reason = 'resource_not_found'
+                message = 'The requested AWS resource was not found'
+                action = 'Verify the resource exists in the selected account and region before retrying.'
+            elif aws_code in ('ValidationException', 'ValidationError', 'InvalidParameterValueException'):
+                code, reason = 'invalid_request', 'request_invalid'
+                message = 'AWS rejected the request configuration'
+                action = 'Check service-specific model, image, and resource configuration and use the AWS request ID for investigation.'
+            else:
+                reason = 'service_rejected'
+                message = 'AWS service rejected the operation'
+                action = 'Inspect the AWS error code, upstream status, and request ID; verify resource state before retrying.'
+        elif isinstance(error, (NoCredentialsError, PartialCredentialsError)):
+            reason = 'credentials_unavailable'
+            message = 'AWS credentials are unavailable or incomplete'
+            action = 'Supply the declared provider credentials or configure the AWS SDK credential chain.'
+        elif isinstance(error, (TimeoutError, ConnectTimeoutError, ReadTimeoutError)):
+            reason = 'operation_timeout'
+            message = 'AWS transport timed out; the remote outcome may be unknown'
+            action = 'Check connectivity and inspect resource state before retrying.'
+        elif isinstance(error, EndpointConnectionError):
+            reason = 'transport_failed'
+            message = 'The AWS endpoint could not be reached'
+            action = 'Check the region, service availability, and network access before retrying.'
+        elif isinstance(error, urllib.error.HTTPError):
+            status = error.code if type(error.code) is int and 100 <= error.code <= 599 else None
+            reason = 'http_rejected'
+            message = 'The AWS resource transport rejected the request'
+            action = 'Check upstream status, scoped resource permissions, and endpoint health before retrying.'
+        elif isinstance(error, urllib.error.URLError):
+            reason = 'transport_failed'
+            message = 'The AWS resource transport failed; the remote outcome may be unknown'
+            action = 'Check connectivity and resource completion before retrying.'
+    region = os.environ.get('MAGICMTN_AWS_REGION') or os.environ.get('AWS_REGION') or os.environ.get('AWS_DEFAULT_REGION')
+    if isinstance(region, str) and re.fullmatch(r'[a-z]{2}(?:-[a-z0-9]+){1,4}-[0-9]', region):
+        context['region'] = region
+    return {'failure': {'error': {'code': code, 'retryable': False, 'message': message},
+                        'diagnostics': {'reason': reason, 'upstream_status': status, 'retry_after_ms': delay,
+                                        'action': action, 'context': context}}}
+
+
 def main():
     global CREDENTIAL
+    request = {}
     try:
         payload = json.loads(sys.stdin.buffer.read(1024 * 1024 + 1))
         request, CREDENTIAL = payload
@@ -408,16 +501,9 @@ def main():
                 and set(CREDENTIAL) == {"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"}
                 and all(isinstance(value, str) and value for value in CREDENTIAL.values())),
                 "invalid AWS credential bundle")
-        result = dispatch(request)
-    except ProviderFailure as error:
-        result = {"error": {"code": error.code, "message": error.message}}
-    except ImportError:
-        result = {"error": {"code": "invalid_request", "message": "install provider-aws/requirements.txt in MAGICMTN_AWS_PYTHON"}}
+        result = {'ok': dispatch(request)}
     except Exception as error:
-        # Report safe codes only; AWS and HTTP messages can contain credentials/input.
-        code = getattr(error, "response", {}).get("Error", {}).get("Code", "")
-        safe = code if re.fullmatch(r"[A-Za-z0-9]{1,64}", code) else type(error).__name__
-        result = {"error": {"code": "upstream_unavailable", "message": f"AWS operation failed ({safe}); check credentials, region, service availability and resource state; reconcile before retrying"}}
+        result = failure(error, request.get('operation') if isinstance(request, dict) else None)
     sys.stdout.write(json.dumps(result))
 
 

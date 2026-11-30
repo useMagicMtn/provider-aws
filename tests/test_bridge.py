@@ -50,6 +50,30 @@ def spec(mode="serverless"):
 
 
 class BridgeTests(unittest.TestCase):
+    def test_upstream_failure_keys_remain_success_payload_data(self):
+        payload = {'failure': {'error': {'message': 'private-upstream-text'}}}
+        with patch.object(bridge, 'dispatch', return_value=payload), patch.object(bridge.sys, 'stdin', type('Input', (), {'buffer': io.BytesIO(b'[{}, null]')})()), patch.object(bridge.sys, 'stdout', new_callable=io.StringIO) as output:
+            bridge.main()
+        self.assertEqual(json.loads(output.getvalue()), {'ok': payload})
+
+    def test_structured_error_preserves_status_code_and_request_id_without_private_data(self):
+        error = ClientError({'Error': {'Code': 'ThrottlingException', 'Message': 'private-prompt secret-token'},
+                             'ResponseMetadata': {'HTTPStatusCode': 429, 'RequestId': 'request-123',
+                                                  'HTTPHeaders': {'retry-after':'30', 'set-cookie':'secret-token'}}}, 'InvokeModel')
+        payload = bridge.failure(error, 'infer')['failure']
+        self.assertEqual(payload['diagnostics']['reason'], 'rate_limited')
+        self.assertEqual(payload['diagnostics']['upstream_status'], 429)
+        self.assertEqual(payload['diagnostics']['retry_after_ms'], 30000)
+        self.assertEqual(payload['diagnostics']['context']['request_id'], 'request-123')
+        self.assertEqual(payload['diagnostics']['context']['aws_error_code'], 'ThrottlingException')
+        self.assertFalse(payload['error']['retryable'])
+        self.assertNotIn('private-prompt', json.dumps(payload))
+        self.assertNotIn('secret-token', json.dumps(payload))
+        payload = bridge.failure(RuntimeError('secret-token'), 'unknown-private-operation')['failure']
+        self.assertEqual(payload['diagnostics']['context']['operation'], 'adapter')
+        self.assertNotIn('secret-token', json.dumps(payload))
+        self.assertNotIn('unknown-private-operation', json.dumps(payload))
+
     def test_bedrock_uses_invoke_model_and_us_profile(self):
         model = "us.openai.gpt-6.1-sol"
         body = {"model": model, "messages": [{"role":"user", "content":"hi"}], "stream": False}

@@ -29,7 +29,7 @@ pub async fn run(mut backend: AwsProvider) -> Result<()> {
         if protocol.is_none() {
             if let Ok(startup) = serde_json::from_slice::<ProviderStartupInput>(&bytes) {
                 drop(bytes);
-                if startup.protocol_version != CREDENTIAL_PROTOCOL_VERSION
+                if !is_credential_protocol(startup.protocol_version)
                     || startup.id != 1
                     || startup.provider != "aws"
                     || (startup.verify_account && startup.credential.is_none())
@@ -61,17 +61,15 @@ pub async fn run(mut backend: AwsProvider) -> Result<()> {
                 let failed = result.is_err();
                 let outcome = match result {
                     Ok(value) => Outcome::Ok(value),
-                    Err(_) => Outcome::Error(ProviderError {
-                        code: ErrorCode::Internal,
-                        retryable: false,
-                        message: "provider credential initialization failed".into(),
-                    }),
+                    Err(error) => {
+                        failure_outcome(&error, startup.protocol_version, true, "verify_account")
+                    }
                 };
                 write_response(
                     &mut output,
                     Response {
                         id: startup.id,
-                        protocol_version: CREDENTIAL_PROTOCOL_VERSION,
+                        protocol_version: startup.protocol_version,
                         provider: "aws".into(),
                         outcome,
                     },
@@ -79,7 +77,7 @@ pub async fn run(mut backend: AwsProvider) -> Result<()> {
                 if discovery || verification || failed {
                     return Ok(());
                 }
-                protocol = Some(CREDENTIAL_PROTOCOL_VERSION);
+                protocol = Some(startup.protocol_version);
                 continue;
             }
             protocol = Some(PROTOCOL_VERSION);
@@ -89,13 +87,14 @@ pub async fn run(mut backend: AwsProvider) -> Result<()> {
         if Some(request.protocol_version) != protocol || request.provider != "aws" {
             bail!("provider protocol or identity mismatch");
         }
+        let operation = request.operation.kind();
         let shutdown = matches!(request.operation, Operation::Shutdown);
         let supported = capabilities.supports(&request.operation)
             && (!matches!(request.operation, Operation::ProviderConfigure { .. })
-                || protocol == Some(CREDENTIAL_PROTOCOL_VERSION));
+                || protocol.is_some_and(is_credential_protocol));
         let result = match request.operation {
             Operation::Describe => Ok(Value::Description(ProviderManifest {
-                credential: (protocol == Some(CREDENTIAL_PROTOCOL_VERSION))
+                credential: (protocol.is_some_and(is_credential_protocol))
                     .then(AwsProvider::credential_spec),
                 manifest_version: MANIFEST_VERSION,
                 provider_version: VERSION.into(),
@@ -177,24 +176,7 @@ pub async fn run(mut backend: AwsProvider) -> Result<()> {
         };
         let outcome = match result {
             Ok(v) => Outcome::Ok(v),
-            Err(e) => Outcome::Error(
-                e.downcast_ref::<ProviderError>()
-                    .cloned()
-                    .unwrap_or(ProviderError {
-                        code: if supported {
-                            ErrorCode::Internal
-                        } else {
-                            ErrorCode::UnsupportedOperation
-                        },
-                        retryable: false,
-                        message: if supported {
-                            "AWS provider operation failed"
-                        } else {
-                            "operation is not supported"
-                        }
-                        .into(),
-                    }),
-            ),
+            Err(error) => failure_outcome(&error, request.protocol_version, supported, operation),
         };
         let response = Response {
             id: request.id,
@@ -218,4 +200,48 @@ fn write_response(output: &mut impl Write, response: Response) -> Result<()> {
     output.write_all(b"\n")?;
     output.flush()?;
     Ok(())
+}
+
+fn failure_outcome(
+    error: &anyhow::Error,
+    protocol: u32,
+    supported: bool,
+    operation: &str,
+) -> Outcome {
+    if let Some(failure) = error.downcast_ref::<ProviderFailure>()
+        && failure.validate().is_ok()
+    {
+        return if protocol == DIAGNOSTIC_PROTOCOL_VERSION {
+            Outcome::Failure(failure.clone())
+        } else {
+            Outcome::Error(failure.error.clone())
+        };
+    }
+    let error = error
+        .downcast_ref::<ProviderError>()
+        .cloned()
+        .unwrap_or(ProviderError {
+            code: if supported {
+                ErrorCode::Internal
+            } else {
+                ErrorCode::UnsupportedOperation
+            },
+            retryable: false,
+            message: if supported {
+                "AWS provider operation failed"
+            } else {
+                "operation is not supported"
+            }
+            .into(),
+        });
+    if protocol == DIAGNOSTIC_PROTOCOL_VERSION {
+        Outcome::Failure(ProviderFailure { error, diagnostics: ProviderDiagnostics {
+            reason: if supported { "operation_failed" } else { "unsupported_operation" }.into(),
+            upstream_status: None, retry_after_ms: None,
+            action: Some("Check the selected AWS backend, provider configuration, and supported operation; inspect remote resource state before retrying.".into()),
+            context: std::collections::BTreeMap::from([("operation".into(), operation.into())]),
+        }})
+    } else {
+        Outcome::Error(error)
+    }
 }

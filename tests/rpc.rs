@@ -184,7 +184,7 @@ async fn rejects_invalid_inference_and_exec_before_starting_adapter() {
     };
     let error = provider.infer(&request).await.unwrap_err();
     assert_eq!(
-        error.downcast_ref::<ProviderError>().unwrap().code,
+        error.downcast_ref::<ProviderFailure>().unwrap().error.code,
         ErrorCode::InvalidRequest
     );
     let sandbox = ProviderSandbox {
@@ -214,10 +214,10 @@ async fn embedded_nitro_adapter_rejects_invalid_input_without_aws_dependencies()
         .await
         .expect_err("invalid Nitro session must fail before AWS access");
     let error = error
-        .downcast_ref::<ProviderError>()
+        .downcast_ref::<ProviderFailure>()
         .expect("embedded adapter must return a structured provider error");
-    assert_eq!(error.code, ErrorCode::InvalidRequest);
-    assert_eq!(error.message, "invalid Nitro session UUID");
+    assert_eq!(error.error.code, ErrorCode::InvalidRequest);
+    assert_eq!(error.error.message, "invalid Nitro session UUID");
 }
 
 #[tokio::test]
@@ -578,4 +578,47 @@ fn broker_startup_discovers_verifies_and_dispatches_without_exposing_credentials
             .all(|resp| resp.protocol_version == CREDENTIAL_PROTOCOL_VERSION
                 && matches!(resp.outcome, Outcome::Ok(_)))
     );
+}
+
+#[test]
+fn structured_failures_cross_rpc_and_legacy_sessions_keep_the_error_shape() {
+    use std::{
+        io::Write,
+        process::{Command, Stdio},
+    };
+    for protocol in [1, 2, 4] {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_magicmtn-provider-aws"))
+            .env(
+                "MAGICMTN_AWS_PYTHON",
+                concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/fake-python.py"),
+            )
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut input = child.stdin.take().unwrap();
+        if protocol != 1 {
+            writeln!(input, "{}", json!({"id":1,"provider":"aws","protocol_version":protocol,"verify_account":false,"credential":{"AWS_ACCESS_KEY_ID":"test-key","AWS_SECRET_ACCESS_KEY":"test-secret"}})).unwrap();
+        }
+        writeln!(input, "{}", json!({"id":2,"provider":"aws","protocol_version":protocol,"operation":{"name":"infer","arguments":{"request":{"model":{"model":"us.openai.error-fixture","parameters":{"max_tokens":100}},"task":"chat","input":{"messages":[{"role":"user","content":"private-prompt"}]}}}}})).unwrap();
+        drop(input);
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success());
+        let lines: Vec<_> = String::from_utf8(output.stdout)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .collect();
+        let outcome = &lines.last().unwrap()["outcome"];
+        if protocol == 4 {
+            assert_eq!(outcome["failure"]["diagnostics"]["reason"], "rate_limited");
+            assert_eq!(outcome["failure"]["diagnostics"]["upstream_status"], 429);
+            assert_eq!(outcome["failure"]["diagnostics"]["retry_after_ms"], 30000);
+        } else {
+            assert_eq!(outcome["error"]["message"], "AWS capacity exhausted");
+            assert!(outcome.get("failure").is_none());
+        }
+        assert!(!outcome.to_string().contains("private-prompt"));
+        assert!(!outcome.to_string().contains("test-secret"));
+    }
 }
