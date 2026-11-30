@@ -254,7 +254,7 @@ with tarfile.open(archive) as package:
     manifest = json.load(package.extractfile("package.json"))
     binary = package.extractfile("provider").read()
     assert hashlib.sha256(binary).hexdigest() == manifest["sha256"]
-    assert manifest["name"] == "aws" and manifest["protocol_version"] == 2
+    assert manifest["name"] == "aws" and manifest["protocol_version"] == 4
     root.mkdir()
     (root / "package.json").write_text(json.dumps(manifest))
     (root / "provider").write_bytes(binary)
@@ -281,7 +281,7 @@ with tarfile.open(archive) as package:
         .unwrap();
     assert_eq!(
         installed.package.protocol_version,
-        CREDENTIAL_PROTOCOL_VERSION
+        magicmtn_sdk::plugin::DIAGNOSTIC_PROTOCOL_VERSION
     );
     assert_eq!(
         installed.manifest.provider_version,
