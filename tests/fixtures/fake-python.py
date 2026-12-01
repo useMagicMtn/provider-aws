@@ -9,7 +9,10 @@ if credential is not None:
 if op == 'infer' and request['target'] == 'us.openai.error-fixture':
     json.dump({'failure': {'error': {'code':'upstream_unavailable','retryable':False,'message':'AWS capacity exhausted'}, 'diagnostics': {'reason':'rate_limited','upstream_status':429,'retry_after_ms':30000,'action':'Reduce concurrency and inspect service quotas.','context':{'operation':'infer','aws_error_code':'ThrottlingException','request_id':'fixture-request'}}}}, sys.stdout)
     raise SystemExit(0)
-if op == 'verify_account':
+if op == 'models_list':
+    assert isinstance(request['bedrock_only'], bool)
+    value = [{'model':{'id':'us.openai.synthetic-chat','name':'Synthetic chat','context_window':4096,'max_tokens':1024},'deployment_required':False}]
+elif op == 'verify_account':
     assert credential == {'AWS_ACCESS_KEY_ID': 'test-key', 'AWS_SECRET_ACCESS_KEY': 'test-secret'}
     value = '123456789012'
 elif op == 'configure':

@@ -104,6 +104,79 @@ def bedrock_infer(request):
     return json.loads(raw)
 
 
+def catalog_pages(api, operation, result_key, token_key, **arguments):
+    seen = set()
+    for _ in range(32):
+        page = getattr(api, operation)(**arguments)
+        items = page.get(result_key)
+        require(isinstance(items, list), "invalid AWS model catalog page")
+        yield from items
+        token = page.get(token_key)
+        if not token:
+            return
+        require(isinstance(token, str) and len(token) <= 4096 and token not in seen,
+                "invalid AWS model catalog pagination")
+        seen.add(token)
+        arguments[token_key] = token
+    raise ProviderFailure("AWS model catalog pagination exceeds its bounds")
+
+
+def catalog_inventory(api, operation, result_key, token_key, *, optional=False, **arguments):
+    from botocore.exceptions import ClientError
+    try:
+        return list(catalog_pages(api, operation, result_key, token_key, **arguments))
+    except ClientError as error:
+        # A general AWS connection can have access to only one inference service.
+        # Authorization rejection means that service contributes no catalog;
+        # transport, pagination, and other failures must retain the prior snapshot.
+        if optional and error.response.get("Error", {}).get("Code") in ("AccessDenied", "AccessDeniedException"):
+            return []
+        raise
+
+
+def discover_models(request):
+    require(not request.get("bedrock_only") or bool(os.environ.get("MAGICMTN_AWS_BEDROCK_ROLE_ARN")),
+            "Bedrock-only discovery requires a data-plane role")
+    models = {}
+
+    def add(identifier, display):
+        require(isinstance(identifier, str) and 0 < len(identifier) <= 512,
+                "invalid AWS model catalog identity")
+        require(identifier not in models and len(models) < 4096, "duplicate or oversized AWS model catalog")
+        models[identifier] = {"model": {"id": identifier, "name": display,
+            "context_window": 4096, "max_tokens": 1024}, "deployment_required": False}
+
+    # The adapter translates only US OpenAI profiles through Bedrock's native
+    # invocation API. Other Bedrock families have different request schemas.
+    for profile in catalog_inventory(bedrock_client("bedrock"), "list_inference_profiles",
+                                 "inferenceProfileSummaries", "nextToken", maxResults=100,
+                                 typeEquals="SYSTEM_DEFINED", optional=not request.get("bedrock_only")
+                                 and not os.environ.get("MAGICMTN_AWS_BEDROCK_ROLE_ARN")):
+        identifier = profile.get("inferenceProfileId")
+        if (profile.get("status") == "ACTIVE" and isinstance(identifier, str)
+                and re.fullmatch(r"us\.openai\.[A-Za-z0-9.:-]+", identifier)):
+            display = profile.get("inferenceProfileName")
+            require(isinstance(display, str) and display.strip(), "invalid AWS profile name")
+            add(identifier, display)
+    if not request.get("bedrock_only") and not os.environ.get("MAGICMTN_AWS_BEDROCK_ROLE_ARN"):
+        api = client("sagemaker")
+        for endpoint in catalog_inventory(api, "list_endpoints", "Endpoints", "NextToken",
+                                          StatusEquals="InService", MaxResults=100, optional=True):
+            endpoint_name = endpoint.get("EndpointName")
+            name(endpoint_name)
+            tags = {tag["Key"]: tag["Value"] for tag in
+                    api.list_tags(ResourceArn=endpoint["EndpointArn"]).get("Tags", [])}
+            # Only provider-owned deployments record their served model selector.
+            if tags.get("magicmtn-provider") != "aws-v1":
+                continue
+            served = tags.get("magicmtn-model")
+            require(isinstance(served, str) and 0 < len(served) <= 256
+                    and all(c.isascii() and (c.isalnum() or c in "-_./:") for c in served),
+                    "invalid SageMaker served model identity")
+            add(f"sagemaker/{endpoint_name}/models/{served}", served)
+    return [models[key] for key in sorted(models)]
+
+
 def missing(error):
     # SageMaker uses ValidationException for missing resources as well as bad input.
     code = error.response.get("Error", {}).get("Code", "")
@@ -268,6 +341,8 @@ def endpoint_url(endpoint, identifier, region):
 
 def dispatch(request):
     op = request["operation"]
+    if op == "models_list":
+        return discover_models(request)
     if op == "verify_account":
         return verify_connection()
     if op == "configure":

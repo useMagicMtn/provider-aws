@@ -53,6 +53,20 @@ fn run(operations: Vec<Operation>, credentialed: bool, python: &str) -> Vec<Resp
 }
 
 #[test]
+fn runtime_catalog_dispatches_through_the_combined_rpc() {
+    let result = run(
+        vec![Operation::InferenceModelsList, Operation::Shutdown],
+        true,
+        concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/fake-python.py"),
+    );
+    let Outcome::Ok(Value::InferenceModels(models)) = &result[1].outcome else {
+        panic!("missing runtime catalog: {:?}", result[1]);
+    };
+    assert_eq!(models[0].model.id, "us.openai.synthetic-chat");
+    assert!(!models[0].deployment_required);
+}
+
+#[test]
 fn credential_free_discovery_advertises_setup_and_selectable_models() {
     let result = run(vec![], false, "/missing/python");
     assert_eq!(result.len(), 1);
@@ -66,18 +80,8 @@ fn credential_free_discovery_advertises_setup_and_selectable_models() {
         setup.options.contains_key("sandbox_backend"),
         !cfg!(feature = "bedrock-only")
     );
-    assert_eq!(
-        manifest.capabilities.inference_models[0].id,
-        "us.openai.gpt-6.1-sol"
-    );
-    assert_eq!(
-        manifest.capabilities.inference_models[0].context_window,
-        1_000_000
-    );
-    assert_eq!(
-        manifest.capabilities.inference_models[0].max_tokens,
-        131_072
-    );
+    assert!(manifest.capabilities.inference_model_discovery);
+    assert!(manifest.capabilities.inference_models.is_empty());
 }
 
 #[test]
