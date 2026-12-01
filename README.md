@@ -41,7 +41,7 @@ chmod 600 aws-credentials.json
 magic provider configure aws --secret-file ./aws-credentials.json --option region=us-east-2
 ```
 
-Setup verifies your account through STS and saves nonsecret connection settings separately from the key. Configure a Bedrock role with `--option bedrock_role_arn=ROLE_ARN`. Selectable models include GPT-6.1 Sol; choosing it verifies an existing Bedrock profile. Setup and Bedrock selection perform read-only service checks. See the [setup options](USAGE.md#sdk-connection-setup) and [model selection](USAGE.md#bedrock).
+Setup verifies your account through STS and saves nonsecret connection settings separately from the key. Configure a Bedrock role with `--option bedrock_role_arn=ROLE_ARN`. The host discovers selectable models from the configured account and role. Setup and Bedrock selection perform read-only service checks. See the [setup options](USAGE.md#sdk-connection-setup) and [model selection](USAGE.md#bedrock).
 
 Direct library use, the deployment CLI, and legacy protocol v1 use Boto3's host credential chain, including `AWS_PROFILE` and IAM workload roles. Set `MAGICMTN_AWS_PYTHON` to the interpreter from the build steps on your provider host. See [host configuration](USAGE.md#host-configuration) for runtime, role, and sandbox settings.
 

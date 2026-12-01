@@ -32,12 +32,7 @@ pub fn capabilities() -> Capabilities {
     use magicmtn_sdk::plugin::{InferenceDeploymentOperation as D, SandboxOperation as S};
     let mut result = Capabilities::inference(vec!["chat".into()]);
     result.setup = Some(setup_spec());
-    result.inference_models = vec![magicmtn_sdk::plugin::InferenceModel {
-        id: "us.openai.gpt-6.1-sol".into(),
-        name: "GPT-6.1 Sol".into(),
-        context_window: 1_000_000,
-        max_tokens: 131_072,
-    }];
+    result.inference_model_discovery = true;
     if !cfg!(feature = "bedrock-only") {
         result.inference_deployment_operations =
             vec![D::Create, D::Start, D::Status, D::Stop, D::Delete];
@@ -97,6 +92,7 @@ impl AwsProvider {
                     "configure",
                     "prepare_image",
                     "infer",
+                    "models_list",
                     "sandbox_create",
                     "sandbox_status",
                     "exec",
@@ -130,7 +126,12 @@ impl AwsProvider {
             .context("set MAGICMTN_AWS_PYTHON to Python with Boto3 installed")?;
         let mut input = child.stdin.take().context("adapter stdin missing")?;
         let output = child.stdout.take().context("adapter stdout missing")?;
-        tokio::time::timeout(Duration::from_secs(100), async {
+        let timeout = if request["operation"] == "models_list" {
+            25
+        } else {
+            100
+        };
+        tokio::time::timeout(Duration::from_secs(timeout), async {
             let payload = zeroize::Zeroizing::new(serde_json::to_vec(&(
                 &request,
                 self.credential.as_deref(),
@@ -315,6 +316,28 @@ impl InferenceDeploymentBackend for AwsProvider {
     }
 }
 impl InferenceBackend for AwsProvider {
+    fn list_models(&self) -> BoxFuture<'_, Vec<magicmtn_sdk::plugin::DiscoveredModel>> {
+        Box::pin(async move {
+            let raw = self
+                .call(
+                    json!({"operation":"models_list", "bedrock_only":cfg!(feature="bedrock-only")}),
+                )
+                .await?;
+            let models: Vec<magicmtn_sdk::plugin::DiscoveredModel> = serde_json::from_value(raw)
+                .map_err(|_| {
+                    diagnostic(
+                        ErrorCode::UpstreamUnavailable,
+                        "invalid AWS model catalog",
+                        "catalog_invalid",
+                        "Refresh the provider catalog after checking AWS discovery permissions.",
+                        Some("models_list"),
+                    )
+                })?;
+            ensure!(models.len() <= 4096, "AWS model catalog exceeds its bounds");
+            Ok(models)
+        })
+    }
+
     fn infer<'a>(&'a self, request: &'a InferenceRequest) -> BoxFuture<'a, InferenceResponse> {
         Box::pin(async move {
             self.infer_inner(request).await.map_err(|error| {

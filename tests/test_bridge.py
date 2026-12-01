@@ -50,6 +50,59 @@ def spec(mode="serverless"):
 
 
 class BridgeTests(unittest.TestCase):
+    def test_models_list_filters_routes_and_preserves_pagination_without_mutations(self):
+        bedrock = Mock()
+        bedrock.list_inference_profiles.side_effect = [
+            {"inferenceProfileSummaries": [
+                {"inferenceProfileId": "us.openai.synthetic-chat", "inferenceProfileName": "Synthetic chat", "status": "ACTIVE"},
+                {"inferenceProfileId": "us.anthropic.other", "status": "ACTIVE"}], "nextToken": "next"},
+            {"inferenceProfileSummaries": []}]
+        sagemaker = Mock()
+        sagemaker.list_endpoints.return_value = {"Endpoints": [
+            {"EndpointName": "owned", "EndpointArn": EP_ARN},
+            {"EndpointName": "external", "EndpointArn": EP_ARN}]}
+        sagemaker.list_tags.side_effect = [
+            {"Tags": [TAG, {"Key": "magicmtn-model", "Value": "org/synthetic"}]}, {"Tags": []}]
+        with patch.object(bridge, "bedrock_client", return_value=bedrock), patch.object(bridge, "client", return_value=sagemaker):
+            models = bridge.discover_models({"bedrock_only": False})
+        self.assertEqual([m['model']['id'] for m in models], ["sagemaker/owned/models/org/synthetic", "us.openai.synthetic-chat"])
+        self.assertTrue(all(not m['deployment_required'] for m in models))
+        self.assertEqual(bedrock.list_inference_profiles.call_args_list[1].kwargs['nextToken'], 'next')
+        self.assertEqual([call[0] for call in sagemaker.method_calls], ['list_endpoints','list_tags','list_tags'])
+        self.assertEqual([call[0] for call in bedrock.method_calls], ['list_inference_profiles','list_inference_profiles'])
+
+    def test_catalog_allows_single_service_permissions_but_retains_transient_failures(self):
+        bedrock, sagemaker = Mock(), Mock()
+        denied = ClientError({'Error': {'Code': 'AccessDeniedException', 'Message': 'secret'}}, 'ListInferenceProfiles')
+        bedrock.list_inference_profiles.side_effect = denied
+        sagemaker.list_endpoints.return_value = {'Endpoints': []}
+        with patch.object(bridge, 'bedrock_client', return_value=bedrock), patch.object(bridge, 'client', return_value=sagemaker):
+            self.assertEqual(bridge.discover_models({'bedrock_only': False}), [])
+        with patch.dict(os.environ, {'MAGICMTN_AWS_BEDROCK_ROLE_ARN': 'arn:aws:iam::123456789012:role/inference'}), patch.object(bridge, 'bedrock_client', return_value=bedrock):
+            with self.assertRaises(ClientError):
+                bridge.discover_models({'bedrock_only': True})
+        bedrock.list_inference_profiles.side_effect = ClientError({'Error': {'Code': 'ThrottlingException'}}, 'ListInferenceProfiles')
+        with patch.object(bridge, 'bedrock_client', return_value=bedrock):
+            with self.assertRaises(ClientError):
+                bridge.discover_models({'bedrock_only': False})
+
+    def test_models_list_rejects_pagination_cycles_and_requires_bedrock_role(self):
+        api = Mock()
+        api.list_inference_profiles.return_value = {"inferenceProfileSummaries": [], "nextToken": "same"}
+        with patch.object(bridge, "bedrock_client", return_value=api):
+            with self.assertRaises(bridge.ProviderFailure):
+                bridge.discover_models({"bedrock_only": False})
+        self.assertEqual(api.list_inference_profiles.call_count, 2)
+        with patch.dict(os.environ, {}, clear=True), patch.object(bridge, "bedrock_client") as create:
+            with self.assertRaises(bridge.ProviderFailure):
+                bridge.discover_models({"bedrock_only": True})
+            create.assert_not_called()
+        api.list_inference_profiles.return_value = {"inferenceProfileSummaries": []}
+        with patch.dict(os.environ, {"MAGICMTN_AWS_BEDROCK_ROLE_ARN": "arn:aws:iam::123456789012:role/inference"}), patch.object(bridge, "bedrock_client", return_value=api), patch.object(bridge, "client") as create:
+            self.assertEqual(bridge.discover_models({"bedrock_only": False}), [])
+            create.assert_not_called()
+
+
     def test_upstream_failure_keys_remain_success_payload_data(self):
         payload = {'failure': {'error': {'message': 'private-upstream-text'}}}
         with patch.object(bridge, 'dispatch', return_value=payload), patch.object(bridge.sys, 'stdin', type('Input', (), {'buffer': io.BytesIO(b'[{}, null]')})()), patch.object(bridge.sys, 'stdout', new_callable=io.StringIO) as output:

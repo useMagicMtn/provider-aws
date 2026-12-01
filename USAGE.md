@@ -18,7 +18,7 @@ Set configuration on the provider host and restart long-running hosts after chan
 | `MAGICMTN_AWS_NITRO_EKS_NAMESPACE`               | Nitro workload namespace; defaults to `magicmtn-sandboxes`.                                                                                         |
 | `MAGICMTN_AWS_KUBECTL`                           | Path to `kubectl` on the provider host; defaults to `kubectl`.                                                                                      |
 
-Discovery does not start Python, read credentials, or call AWS. Credentials remain on the host; they are never returned by the provider or persisted by the adapter. Configured AWS endpoint overrides are ignored.
+Provider inspection (`describe`) does not start Python, read credentials, or call AWS. Credentials remain on the host; they are never returned by the provider or persisted by the adapter. Configured AWS endpoint overrides are ignored.
 
 ## Provider credentials
 
@@ -71,7 +71,7 @@ Send a chat request with your Bedrock inference profile.
 }
 ```
 
-The manifest advertises [GPT-6.1 Sol](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-6-1-sol.html) with a 1,000,000-token context budget and 131,072 maximum output tokens. Model selection is separate from account setup. For the full build, SDK deployment creation with this model performs a read-only `GetInferenceProfile`, returns `ready`, and keeps the original profile ID as `inference_model`. Selection references have the form `bedrock/<invocation-account>/us-east-2/profiles/<profile-id>`. Start and status verify the profile; delete releases the host selection while preserving the shared AWS profile. SageMaker resources retain their explicit capacity start/stop lifecycle. The `bedrock-only` build advertises inference and setup directly.
+The provider supplies its model catalog at runtime. Model selection is separate from account setup. For an explicit Bedrock profile selection in the full build, SDK deployment creation performs a read-only `GetInferenceProfile`, returns `ready`, and keeps the original profile ID as `inference_model`. Selection references have the form `bedrock/<invocation-account>/us-east-2/profiles/<profile-id>`. Start and status verify the profile; delete releases the host selection while preserving the shared AWS profile. SageMaker resources retain their explicit capacity start/stop lifecycle. The `bedrock-only` build advertises inference and setup directly.
 
 Use a `us.openai.*` inference profile available to your AWS account. The provider sends signed `InvokeModel` requests to `us-east-2` (Ohio) for US cross-region inference. Supply at most one of `max_tokens` and `max_completion_tokens`. Both set the completion token limit.
 
@@ -221,3 +221,9 @@ The host needs `lambda:RunMicrovm`, `lambda:GetMicrovm`, `lambda:TerminateMicrov
 SageMaker invocation needs `sagemaker:InvokeEndpoint`. Lifecycle needs Create/Describe/DeleteModel, Create/Describe/DeleteEndpointConfig, Create/Describe/DeleteEndpoint, AddTags/ListTags, and `iam:PassRole`. Its execution role needs access to the container image, model artifact, and container resources. Bedrock needs invocation permissions on the selected profiles and destination models. The host also needs permission to assume the configured data-plane role. AWS enforces regional availability, quotas, and account access at operation time.
 
 Mutations, inference, and command execution have automatic retries disabled. Only read-only readiness/state polling repeats. Reconcile actual remote state after a lost response or timeout before retrying. The adapter deadline is 100 seconds. Allow at least 100 seconds for Nitro EKS exec RPCs, independent of the command timeout; the MagicMtn host uses 110 seconds. Inference inputs are bounded at 4 MiB and raw responses at 768 KiB to fit the SDK's 1 MiB RPC frame. Error messages omit upstream bodies, credentials, tokens, and prompts.
+
+## Model discovery and refresh
+
+Runtime discovery lists active `us.openai.*` Bedrock profiles available through the configured Ohio account/role. The full provider also lists in-service, provider-owned SageMaker endpoints carrying their saved model selectors. A configured Bedrock role confines discovery to Bedrock. Grant `bedrock:ListInferenceProfiles` and, for SageMaker discovery, `sagemaker:ListEndpoints` and `sagemaker:ListTags`. Discovery only reads metadata and uses a conservative 4,096-token context budget and 1,024-token output budget because these listings do not report token limits.
+
+MagicMtn caches the returned catalog per provider connection and refreshes it when the provider or connection changes. After changing model availability externally, request an explicit refresh with `POST /v1/provider-connections/{connection-id}/models/refresh` on your MagicMtn control plane, or `POST /v1/pi/catalog/refresh` on the local service. SDK hosts call `InferenceBackend::list_models()` or the `inference_models_list` RPC operation. Provider inspection with `describe` remains offline and credential-free.

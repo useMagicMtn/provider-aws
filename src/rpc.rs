@@ -150,6 +150,9 @@ pub async fn run(mut backend: AwsProvider) -> Result<()> {
                 .exec_bounded(&sandbox, &command, &args, timeout_ms, max_output_bytes)
                 .await
                 .map(Value::Exec),
+            Operation::InferenceModelsList => {
+                backend.list_models().await.map(Value::InferenceModels)
+            }
             Operation::Infer { request } => backend.infer(&request).await.map(Value::Inference),
             Operation::InferenceDeploymentCreate { spec } => {
                 InferenceDeploymentBackend::create(&backend, &spec)
