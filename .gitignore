@@ -8,3 +8,7 @@ __pycache__/
 /.local/
 /.cargo/config.toml
 .DS_Store
+/.coverage
+/coverage-rust.lcov
+/coverage-python.xml
+*.profraw

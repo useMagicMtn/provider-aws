@@ -24,7 +24,8 @@ def load(path):
     spec.loader.exec_module(module)
     if path.name == "aws_bridge.py":
         for name in ("nitro_eks.py", "setup.py"):
-            exec(compile((path.parent / name).read_text(), name, "exec"), module.__dict__)
+            source = path.parent / name
+            exec(compile(source.read_text(), str(source), "exec"), module.__dict__)
     return module
 
 

@@ -5,6 +5,13 @@
   </picture>
 </p>
 
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/useMagicMtn/provider-aws" alt="Apache 2.0 license"></a>
+  <a href="https://app.codecov.io/gh/useMagicMtn/provider-aws"><img src="https://codecov.io/gh/useMagicMtn/provider-aws/branch/main/graph/badge.svg" alt="Code coverage"></a>
+</p>
+
+<p align="center"><a href="https://magicmtn.ai/registry/aws">View in the Provider Registry</a> &nbsp;•&nbsp; <a href="CONTRIBUTING.md">Contributing</a></p>
+
 # AWS provider for MagicMtn
 
 Use AWS with MagicMtn for Bedrock chat and function tools, SageMaker chat and endpoint management, and isolated sandboxes on Lambda MicroVMs or Nitro-enabled EKS.
@@ -33,7 +40,10 @@ printf '%s\n' '{"id":1,"protocol_version":2,"provider":"aws","credential":null,"
 Install the provider with `magic provider install aws` and start your standalone MagicMtn server. Save a private `aws-credentials.json` file containing your access-key pair:
 
 ```json
-{"AWS_ACCESS_KEY_ID":"YOUR_ACCESS_KEY_ID","AWS_SECRET_ACCESS_KEY":"YOUR_SECRET_ACCESS_KEY"}
+{
+  "AWS_ACCESS_KEY_ID": "YOUR_ACCESS_KEY_ID",
+  "AWS_SECRET_ACCESS_KEY": "YOUR_SECRET_ACCESS_KEY"
+}
 ```
 
 ```sh
