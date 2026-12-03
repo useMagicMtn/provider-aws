@@ -9,7 +9,6 @@ import uuid
 import urllib.request
 from urllib.parse import urlsplit
 
-LIMIT = 768 * 1024
 CREDENTIAL = None
 
 
@@ -22,6 +21,12 @@ class ProviderFailure(Exception):
 def require(condition, message):
     if not condition:
         raise ProviderFailure(message)
+
+
+def message_limit():
+    limit = int(os.environ["MAGICMTN_RPC_MAX_MESSAGE_BYTES"])
+    require(limit > 0, "invalid message limit")
+    return limit
 
 
 def name(value):
@@ -90,17 +95,17 @@ def bedrock_infer(request):
     require(request["body"].get("model") == profile and request["body"].get("stream") is False,
             "Bedrock model or stream mismatch")
     body = json.dumps(request["body"]).encode()
-    require(len(body) <= 4 * 1024 * 1024, "inference payload exceeds 4 MiB")
+    require(len(body) <= message_limit(), "inference payload exceeds message limit")
     require(not request.get("require_bedrock_role") or bool(os.environ.get("MAGICMTN_AWS_BEDROCK_ROLE_ARN")),
             "managed Bedrock inference requires a data-plane role")
     response = bedrock_client().invoke_model(modelId=profile, contentType="application/json",
                                               accept="application/json", body=body)
     stream = response["body"]
     try:
-        raw = stream.read(LIMIT + 1)
+        raw = stream.read(message_limit() + 1)
     finally:
         stream.close()
-    require(len(raw) <= LIMIT, "inference response too large")
+    require(len(raw) <= message_limit(), "inference response too large")
     return json.loads(raw)
 
 
@@ -372,14 +377,14 @@ def dispatch(request):
         require(not os.environ.get("MAGICMTN_AWS_BEDROCK_ROLE_ARN"), "Bedrock credentials cannot invoke SageMaker")
         endpoint, _ = target(request["target"])
         body = json.dumps(request["body"]).encode()
-        require(len(body) <= 4 * 1024 * 1024, "inference payload exceeds 4 MiB")
+        require(len(body) <= message_limit(), "inference payload exceeds message limit")
         response = client("sagemaker-runtime").invoke_endpoint(EndpointName=endpoint, ContentType="application/json", Accept="application/json", Body=body)
         stream = response["Body"]
         try:
-            raw = stream.read(LIMIT + 1)
+            raw = stream.read(message_limit() + 1)
         finally:
             stream.close()
-        require(len(raw) <= LIMIT, "inference response too large")
+        require(len(raw) <= message_limit(), "inference response too large")
         return json.loads(raw)
     if op == "sandbox_create":
         ttl_seconds = request.get("ttl_seconds", 28800)
@@ -570,7 +575,9 @@ def main():
     global CREDENTIAL
     request = {}
     try:
-        payload = json.loads(sys.stdin.buffer.read(1024 * 1024 + 1))
+        raw = sys.stdin.buffer.read(message_limit() + 1)
+        require(len(raw) <= message_limit(), "adapter request exceeds message limit")
+        payload = json.loads(raw)
         request, CREDENTIAL = payload
         require(CREDENTIAL is None or (isinstance(CREDENTIAL, dict)
                 and set(CREDENTIAL) == {"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"}

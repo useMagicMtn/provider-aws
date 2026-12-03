@@ -116,7 +116,12 @@ impl AwsProvider {
         })
     }
     async fn call_inner(&self, request: Value) -> Result<Value> {
+        let limit = magicmtn_sdk::plugin::rpc::MessageLimit::from_env()?.bytes();
         let mut child = Command::new(&self.python)
+            .env(
+                magicmtn_sdk::plugin::rpc::MAX_MESSAGE_BYTES_ENV,
+                limit.to_string(),
+            )
             .args(["-c", ADAPTER])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -136,12 +141,19 @@ impl AwsProvider {
                 &request,
                 self.credential.as_deref(),
             ))?);
+            ensure!(
+                payload.len() as u64 <= limit,
+                "adapter request exceeds message limit"
+            );
             input.write_all(&payload).await?;
             drop(payload);
             drop(input);
             let mut bytes = Vec::new();
-            output.take(768 * 1024 + 1).read_to_end(&mut bytes).await?;
-            ensure!(bytes.len() <= 768 * 1024, "AWS adapter response too large");
+            output.take(limit + 1).read_to_end(&mut bytes).await?;
+            ensure!(
+                bytes.len() as u64 <= limit,
+                "AWS adapter response too large"
+            );
             ensure!(
                 child.wait().await?.success(),
                 "AWS adapter failed; check Python and Boto3 installation"
