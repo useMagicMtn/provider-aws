@@ -658,3 +658,29 @@ fn long_context_request_passes_the_rpc_frame_boundary() {
     assert_eq!(response["id"], 1);
     assert!(response["outcome"].get("error").is_some());
 }
+
+#[test]
+fn configured_host_limit_is_used_by_the_dispatcher() {
+    use std::{
+        io::Write,
+        process::{Command, Stdio},
+    };
+    let mut child = Command::new(env!("CARGO_BIN_EXE_magicmtn-provider-aws"))
+        .env("MAGICMTN_RPC_MAX_MESSAGE_BYTES", "4096")
+        .env("AWS_EC2_METADATA_DISABLED", "true")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let request = serde_json::json!({"id":1,"provider":"aws","protocol_version":1,
+        "operation":{"name":"infer","arguments":{"request":{"task":"frame-check",
+            "model":{"model":"fixture","parameters":{}},
+            "input":{"messages":[{"role":"user","content":"context ".repeat(1000)}]}}}}});
+    let mut input = child.stdin.take().unwrap();
+    writeln!(input, "{request}").unwrap();
+    drop(input);
+    let result = child.wait_with_output().unwrap();
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("invalid or oversized RPC frame"));
+}

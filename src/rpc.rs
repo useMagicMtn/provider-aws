@@ -1,14 +1,12 @@
 //! Combined RPC dispatcher kept local because the framework has separate runners.
 use anyhow::{Result, bail};
 use magicmtn_provider_aws::{AwsProvider, VERSION, capabilities};
+use magicmtn_sdk::plugin::rpc::MessageLimit;
 use magicmtn_sdk::plugin::*;
 use magicmtn_sdk::{
     InferenceBackend, InferenceDeploymentBackend, SandboxBackend, provider_setup::ProviderSetup,
 };
-use std::io::{BufRead, Read, Write};
-
-// Bound full-context inference frames without truncating conversation content.
-const MAX_MESSAGE_BYTES: u64 = 64 * 1024 * 1024;
+use std::io::Write;
 
 pub async fn run(mut backend: AwsProvider) -> Result<()> {
     let capabilities = capabilities();
@@ -16,19 +14,9 @@ pub async fn run(mut backend: AwsProvider) -> Result<()> {
     let mut output = std::io::stdout().lock();
     let mut protocol = None;
     loop {
-        let mut bytes = zeroize::Zeroizing::new(Vec::new());
-        if input
-            .by_ref()
-            .take(MAX_MESSAGE_BYTES + 1)
-            .read_until(b'\n', &mut bytes)?
-            == 0
-        {
+        let Some(bytes) = MessageLimit::from_env()?.read_frame(&mut input)? else {
             return Ok(());
-        }
-        if bytes.len() as u64 > MAX_MESSAGE_BYTES || !bytes.ends_with(b"\n") {
-            bail!("invalid or oversized RPC frame");
-        }
-        // The first frame negotiates the legacy direct RPC or broker startup protocol.
+        };
         if protocol.is_none() {
             if let Ok(startup) = serde_json::from_slice::<ProviderStartupInput>(&bytes) {
                 drop(bytes);
@@ -198,14 +186,7 @@ pub async fn run(mut backend: AwsProvider) -> Result<()> {
 }
 
 fn write_response(output: &mut impl Write, response: Response) -> Result<()> {
-    let bytes = serde_json::to_vec(&response)?;
-    if bytes.len() as u64 >= MAX_MESSAGE_BYTES {
-        bail!("provider result exceeds message limit");
-    }
-    output.write_all(&bytes)?;
-    output.write_all(b"\n")?;
-    output.flush()?;
-    Ok(())
+    MessageLimit::from_env()?.write_frame(output, &response)
 }
 
 fn failure_outcome(

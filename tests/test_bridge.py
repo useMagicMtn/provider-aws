@@ -15,6 +15,16 @@ from botocore.stub import Stubber
 from botocore.exceptions import ClientError
 from botocore.response import StreamingBody
 
+def setUpModule():
+    global policy
+    policy = patch.dict(os.environ, {"MAGICMTN_RPC_MAX_MESSAGE_BYTES": "1048576"})
+    policy.start()
+
+
+def tearDownModule():
+    policy.stop()
+
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -156,7 +166,7 @@ class BridgeTests(unittest.TestCase):
             bridge.bedrock_client()
 
     def test_managed_bedrock_requires_explicit_role(self):
-        with patch.dict(os.environ, {}, clear=True), patch.object(bridge, "bedrock_client") as client:
+        with patch.dict(os.environ, {"MAGICMTN_RPC_MAX_MESSAGE_BYTES": "1048576"}, clear=True), patch.object(bridge, "bedrock_client") as client:
             with self.assertRaises(bridge.ProviderFailure):
                 bridge.bedrock_infer({"target":"us.openai.gpt-6-sol", "body":{"model":"us.openai.gpt-6-sol","stream":False}, "require_bedrock_role":True})
             client.assert_not_called()
@@ -317,6 +327,18 @@ class BridgeTests(unittest.TestCase):
             stub.add_response("invoke_endpoint", {"Body": StreamingBody(io.BytesIO(raw), len(raw)), "ContentType": "application/json"}, {"EndpointName": "test-model", "ContentType": "application/json", "Accept": "application/json", "Body": json.dumps(body).encode()})
             self.assertEqual(bridge.dispatch({"operation": "infer", "target": REF, "body": body})["model"], MODEL)
             stub.assert_no_pending_responses()
+
+    def test_inference_obeys_host_policy_for_large_payloads(self):
+        body = {"messages": [{"role": "user", "content": "x" * (5 * 1024 * 1024)}]}
+        raw = json.dumps({"model": MODEL, "padding": "x" * (2 * 1024 * 1024)}).encode()
+        with patch.dict(os.environ, {"MAGICMTN_RPC_MAX_MESSAGE_BYTES": "8388608"}), patch.object(bridge, "client") as client:
+            client.return_value.invoke_endpoint.return_value = {"Body": io.BytesIO(raw)}
+            self.assertEqual(bridge.dispatch({"operation": "infer", "target": REF, "body": body})["model"], MODEL)
+            self.assertGreater(len(client.return_value.invoke_endpoint.call_args.kwargs["Body"]), 5 * 1024 * 1024)
+        with patch.dict(os.environ, {"MAGICMTN_RPC_MAX_MESSAGE_BYTES": "1024"}), patch.object(bridge, "client") as client:
+            with self.assertRaisesRegex(bridge.ProviderFailure, "message limit"):
+                bridge.dispatch({"operation": "infer", "target": REF, "body": body})
+            client.assert_not_called()
 
     def test_sensitive_error_body_never_disclosed(self):
         e = ClientError({"Error": {"Code": "AccessDeniedException", "Message": "secret-prompt secret-token"}}, "RunMicrovm")
