@@ -7,6 +7,9 @@ use magicmtn_sdk::{
 };
 use std::io::{BufRead, Read, Write};
 
+// Bound full-context inference frames without truncating conversation content.
+const MAX_MESSAGE_BYTES: u64 = 64 * 1024 * 1024;
+
 pub async fn run(mut backend: AwsProvider) -> Result<()> {
     let capabilities = capabilities();
     let mut input = std::io::stdin().lock();
@@ -16,13 +19,13 @@ pub async fn run(mut backend: AwsProvider) -> Result<()> {
         let mut bytes = zeroize::Zeroizing::new(Vec::new());
         if input
             .by_ref()
-            .take(1024 * 1024 + 1)
+            .take(MAX_MESSAGE_BYTES + 1)
             .read_until(b'\n', &mut bytes)?
             == 0
         {
             return Ok(());
         }
-        if bytes.len() > 1024 * 1024 || !bytes.ends_with(b"\n") {
+        if bytes.len() as u64 > MAX_MESSAGE_BYTES || !bytes.ends_with(b"\n") {
             bail!("invalid or oversized RPC frame");
         }
         // The first frame negotiates the legacy direct RPC or broker startup protocol.
@@ -196,7 +199,7 @@ pub async fn run(mut backend: AwsProvider) -> Result<()> {
 
 fn write_response(output: &mut impl Write, response: Response) -> Result<()> {
     let bytes = serde_json::to_vec(&response)?;
-    if bytes.len() >= 1024 * 1024 {
+    if bytes.len() as u64 >= MAX_MESSAGE_BYTES {
         bail!("provider result exceeds message limit");
     }
     output.write_all(&bytes)?;

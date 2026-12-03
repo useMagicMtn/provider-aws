@@ -622,3 +622,39 @@ fn structured_failures_cross_rpc_and_legacy_sessions_keep_the_error_shape() {
         assert!(!outcome.to_string().contains("test-secret"));
     }
 }
+
+#[test]
+fn long_context_request_passes_the_rpc_frame_boundary() {
+    use std::{
+        io::Write,
+        process::{Command, Stdio},
+    };
+    let mut child = Command::new(env!("CARGO_BIN_EXE_magicmtn-provider-aws"))
+        .env_remove("AWS_ACCESS_KEY_ID")
+        .env_remove("AWS_SECRET_ACCESS_KEY")
+        .env("AWS_EC2_METADATA_DISABLED", "true")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let request = serde_json::json!({"id":1,"provider":"aws","protocol_version":1,
+        "operation":{"name":"infer","arguments":{"request":{"task":"frame-check",
+            "model":{"model":"fixture","parameters":{}},
+            "input":{"messages":[{"role":"user","content":"context ".repeat(700_000)}]}}}}});
+    let bytes = serde_json::to_vec(&request).unwrap();
+    assert!(bytes.len() > 4 * 1024 * 1024);
+    let mut input = child.stdin.take().unwrap();
+    input.write_all(&bytes).unwrap();
+    input.write_all(b"\n").unwrap();
+    drop(input);
+    let result = child.wait_with_output().unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let response: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(response["id"], 1);
+    assert!(response["outcome"].get("error").is_some());
+}
