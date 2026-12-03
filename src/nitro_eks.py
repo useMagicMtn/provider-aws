@@ -145,7 +145,7 @@ class NitroEks:
                                               "Content-Type": "application/json"})
         try:
             with self.opener.open(req, timeout=10 if deadline is None else nitro_remaining(deadline, 10)) as response:
-                raw = response.read(LIMIT + 1)
+                raw = response.read(message_limit() + 1)
         except urllib.error.HTTPError as error:
             error.close()
             if allow_missing and error.code == 404:
@@ -158,7 +158,7 @@ class NitroEks:
                                   "upstream_unavailable", upstream_status=error.code,
                                   reason="access_rejected" if error.code in (401, 403) else "kubernetes_http_rejected",
                                   action="Check the selected cluster, namespace permissions, and resource state before retrying.") from None
-        require(len(raw) <= LIMIT, "Nitro EKS response too large")
+        require(len(raw) <= message_limit(), "Nitro EKS response too large")
         try:
             result = json.loads(raw)
             require(isinstance(result, dict), "invalid Nitro EKS response")
@@ -278,10 +278,10 @@ class NitroEks:
             with nitro_deadline(window):
                 with self.opener.open(request, timeout=nitro_remaining(window, 5)) as response:
                     while True:
-                        line = response.readline(LIMIT + 1)
+                        line = response.readline(message_limit() + 1)
                         if not line:
                             return
-                        require(len(line) <= LIMIT, "Nitro EKS watch event too large")
+                        require(len(line) <= message_limit(), "Nitro EKS watch event too large")
                         try:
                             event = json.loads(line)
                         except (ValueError, UnicodeError):

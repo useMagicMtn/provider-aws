@@ -81,6 +81,40 @@ def snapshot(*pods, version="1"):
 
 
 class NitroTests(unittest.TestCase):
+    def setUp(self):
+        policy = patch.dict(os.environ, {"MAGICMTN_RPC_MAX_MESSAGE_BYTES": "8388608"})
+        policy.start()
+        self.addCleanup(policy.stop)
+
+    def test_api_responses_use_the_host_message_budget(self):
+        payload = json.dumps({"padding": "x" * 256}).encode()
+        for budget in (128, 4096):
+            with self.subTest(budget=budget), patch.dict(os.environ, {"MAGICMTN_RPC_MAX_MESSAGE_BYTES": str(budget)}):
+                value = connection()
+                value.opener = Mock()
+                value.opener.open.return_value = io.BytesIO(payload)
+                if budget == 128:
+                    with self.assertRaisesRegex(bridge.ProviderFailure, "response too large"):
+                        value.request("GET", value.jobs)
+                else:
+                    self.assertEqual(value.request("GET", value.jobs), json.loads(payload))
+                value.opener.open.assert_called_once()
+
+    def test_watch_events_use_the_host_message_budget(self):
+        event = {"type": "ADDED", "object": {"padding": "x" * 256}}
+        for budget in (128, 4096):
+            with self.subTest(budget=budget), patch.dict(os.environ, {"MAGICMTN_RPC_MAX_MESSAGE_BYTES": str(budget)}):
+                value = connection()
+                value.opener = Mock()
+                value.opener.open.return_value = io.BytesIO(json.dumps(event).encode() + b"\n")
+                events = value.watch_pods("fixture", "1", bridge.time.monotonic() + 5)
+                if budget == 128:
+                    with self.assertRaisesRegex(bridge.ProviderFailure, "watch event too large"):
+                        list(events)
+                else:
+                    self.assertEqual(list(events), [event["object"]])
+                value.opener.open.assert_called_once()
+
     def test_image_backend_is_opt_in_and_existing_ids_route_independently(self):
         for backend, template in (("nitro-eks", "image:"), ("microvm", "nitro-eks:")):
             request = {"operation": "sandbox_create", "template": template + IMAGE + "|" + SESSION}
