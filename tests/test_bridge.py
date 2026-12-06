@@ -283,6 +283,54 @@ class BridgeTests(unittest.TestCase):
             self.assertNotIn("authToken", json.dumps(r))
             stub.assert_no_pending_responses()
 
+    def test_resource_selected_microvm_pins_image_version_and_checks_baseline(self):
+        session = "cee98b1a-b843-40f1-97d2-1bfc96c9c676"
+        for cpu, memory, disk in [(1, 2048, 10), (2, 4096, 20), (4, 8192, 100)]:
+            a = api("lambda-microvms")
+            allocation = {"offering_id": f"linux-{cpu}cpu-{memory // 1024}gib", "disk_gib": disk}
+            resources = {"vcpu": cpu, "ram_mib": memory, "disk_gib": disk}
+            with Stubber(a) as stub, patch.object(bridge, "client", return_value=a), patch.dict(os.environ, {}, clear=True):
+                stub.add_response("get_microvm_image", {"imageArn": "arn:aws:lambda:us-east-1:123456789012:microvm-image:image-test",
+                    "name": "image-test", "state": "CREATED", "createdAt": 0, "latestActiveImageVersion": "1.0"}, {"imageIdentifier": "image-test"})
+                stub.add_response("get_microvm_image_version", {"imageVersion": "1.0", "state": "SUCCESSFUL", "status": "ACTIVE",
+                    "baseImageArn": "arn:aws:lambda:us-east-1:aws:microvm-image:base",
+                    "buildRoleArn": "arn:aws:iam::123456789012:role/Build",
+                    "codeArtifact": {"uri": "s3://test-bucket/image.zip"},
+                    "imageArn": "arn:aws:lambda:us-east-1:123456789012:microvm-image:image-test", "createdAt": 0,
+                    "resources": [{"minimumMemoryInMiB": memory}]}, {"imageIdentifier": "image-test", "imageVersion": "1.0"})
+                stub.add_response("run_microvm", {"microvmId": "microvm-test", "state": "PENDING",
+                    "endpoint": "microvm-test.lambda-microvm.us-east-1.on.aws",
+                    "imageArn": "arn:aws:lambda:us-east-1:123456789012:microvm-image:image-test",
+                    "imageVersion": "1.0", "maximumDurationInSeconds": 60, "startedAt": 0}, {
+                    "imageIdentifier": "image-test", "imageVersion": "1.0", "clientToken": session,
+                    "ingressNetworkConnectors": ["arn:aws:lambda:us-east-1:aws:network-connector:aws-network-connector:ALL_INGRESS"],
+                    "idlePolicy": {"autoResumeEnabled": True, "maxIdleDurationSeconds": 900, "suspendedDurationSeconds": 28800},
+                    "maximumDurationInSeconds": 60})
+                result = bridge.dispatch({"operation": "sandbox_create", "template": "microvm:image-test|" + session,
+                    "ttl_seconds": 60, "allocation": allocation, "resources": resources})
+                self.assertEqual(result["metadata"]["computer_allocation"], allocation)
+                self.assertEqual(result["metadata"]["image_version"], "1.0")
+                stub.assert_no_pending_responses()
+
+    def test_mismatched_microvm_size_fails_before_launch(self):
+        a = Mock()
+        a.get_microvm_image_version.return_value = {"imageVersion": "1.0", "state": "SUCCESSFUL", "status": "ACTIVE",
+            "resources": [{"minimumMemoryInMiB": 2048}]}
+        for resources in [{"vcpu": 2, "ram_mib": 4096, "disk_gib": 20},
+                          {"vcpu": 1, "ram_mib": 2048, "disk_gib": 33}]:
+            with self.assertRaises(bridge.ProviderFailure):
+                bridge.validate_microvm_resources(a, "image-test", "1.0", resources)
+        a.run_microvm.assert_not_called()
+
+    def test_allocation_validation_precedes_aws_access(self):
+        with patch.object(bridge, "client") as client:
+            for disk in [True, 0, 101]:
+                with self.assertRaises(bridge.ProviderFailure):
+                    bridge.dispatch({"operation": "sandbox_create", "template": "microvm:invalid",
+                        "allocation": {"offering_id": "linux-1cpu-2gib", "disk_gib": disk},
+                        "resources": {"vcpu": 1, "ram_mib": 2048, "disk_gib": disk}})
+            client.assert_not_called()
+
     def test_microvm_requested_lifetime_and_provider_cap(self):
         session = "cee98b1a-b843-40f1-97d2-1bfc96c9c676"
         for requested, maximum in ((1800, 1800), (43200, 28800)):

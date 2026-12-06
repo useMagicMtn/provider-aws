@@ -46,8 +46,13 @@ def nitro_deadline(deadline):
         signal.setitimer(signal.ITIMER_REAL, 0)
         signal.signal(signal.SIGALRM, previous)
         if old_timer[0]:
-            signal.setitimer(signal.ITIMER_REAL,
-                             max(0.000001, old_timer[0] - (time.monotonic() - started)))
+            remaining = old_timer[0] - (time.monotonic() - started)
+            # Expire an elapsed outer deadline synchronously. Rearming it for
+            # one microsecond can deliver SIGALRM after the outer context has
+            # restored SIG_DFL, terminating the entire provider process.
+            if remaining <= 0:
+                raise NitroWaitExpired()
+            signal.setitimer(signal.ITIMER_REAL, remaining)
 
 
 def nitro_remaining(deadline, maximum):
@@ -166,6 +171,18 @@ class NitroEks:
         except (ValueError, UnicodeError):
             raise ProviderFailure("invalid Nitro EKS response", "upstream_unavailable") from None
 
+    def validate_resources(self, pod_spec):
+        resources = getattr(self, "selected_resources", None)
+        if resources is None:
+            return
+        containers = pod_spec.get("containers", [])
+        require(len(containers) == 1 and containers[0].get("name") == "sandbox",
+                "Nitro sandbox container identity changed")
+        values = {"cpu": str(resources["vcpu"]), "memory": f'{resources["ram_mib"] // 1024}Gi',
+                  "ephemeral-storage": f'{resources["disk_gib"]}Gi'}
+        require(nitro_matches({"requests": values, "limits": values}, containers[0].get("resources")),
+                "Nitro sandbox resources differ from the saved allocation")
+
     def owned_job(self, job, expected_uid=None):
         metadata = job.get("metadata", {})
         require(metadata.get("labels", {}).get("magicmtn.ai/provider") == NITRO_OWNER["magicmtn.ai/provider"],
@@ -175,6 +192,7 @@ class NitroEks:
         require(expected_uid is None or uid == expected_uid, "Nitro Job identity changed")
         require(job.get("spec", {}).get("template", {}).get("spec", {}).get("runtimeClassName") == "isolated-sandbox",
                 "Nitro Job runtime class changed")
+        self.validate_resources(job["spec"]["template"]["spec"])
         return uid
 
     def reference(self, sandbox):
@@ -182,9 +200,12 @@ class NitroEks:
         require(len(parts) == 7 and "/".join(parts[:5]) == self.scope,
                 "Nitro sandbox belongs to a different AWS account, region, cluster, or namespace")
         require(re.fullmatch(r"magicmtn-[0-9a-f]{32}", parts[5]), "invalid Nitro Job name")
+        metadata = sandbox.get("metadata") or {}
+        self.selected_resources = computer_resources({"allocation": metadata["computer_allocation"],
+            "resources": metadata.get("computer_resources")}) if "computer_allocation" in metadata else None
         return parts[5], nitro_session(parts[6])
 
-    def create(self, image, session, ttl):
+    def create(self, image, session, ttl, allocation=None, resources=None):
         job_name = "magicmtn-" + uuid.UUID(session).hex
         labels = {**NITRO_OWNER, "magicmtn.ai/session": session}
         pod = {"metadata": {"labels": labels,
@@ -199,6 +220,10 @@ class NitroEks:
                                                       "limits": {"cpu": "1", "memory": "512Mi"}},
                                         "securityContext": {"allowPrivilegeEscalation": False,
                                                             "capabilities": {"drop": ["ALL"]}}}]}}
+        if resources is not None:
+            values = {"cpu": str(resources["vcpu"]), "memory": f'{resources["ram_mib"] // 1024}Gi',
+                      "ephemeral-storage": f'{resources["disk_gib"]}Gi'}
+            pod["spec"]["containers"][0]["resources"] = {"requests": values, "limits": values}
         spec = {"backoffLimit": 0, "activeDeadlineSeconds": ttl,
                 "ttlSecondsAfterFinished": 300, "template": pod}
         job = self.request("GET", self.jobs + "/" + job_name, allow_missing=True)
@@ -214,9 +239,13 @@ class NitroEks:
         conditions = job.get("status", {}).get("conditions", [])
         finished = any(c.get("status") == "True" and c.get("type") in ("Complete", "Failed") for c in conditions)
         require(not finished and not job["metadata"].get("deletionTimestamp"), "Nitro session has finished")
+        metadata = {"backend": "nitro-eks", "region": self.region,
+                    "image": image, "session": session, "runtime_class": "isolated-sandbox"}
+        if allocation is not None:
+            metadata["computer_allocation"] = allocation
+            metadata["computer_resources"] = resources
         return {"provider_id": f"{self.scope}/{job_name}/{uid}", "status": "PENDING",
-                "create_time_ms": None, "metadata": {"backend": "nitro-eks", "region": self.region,
-                "image": image, "session": session, "runtime_class": "isolated-sandbox"}}
+                "create_time_ms": None, "metadata": metadata}
 
     def active_job(self, job_name, uid, deadline):
         job = self.request("GET", self.jobs + "/" + job_name, allow_missing=True, deadline=deadline)
@@ -231,6 +260,7 @@ class NitroEks:
                 raise ProviderFailure("Nitro sandbox has finished")
 
     def pod_observation(self, pod, uid):
+        self.validate_resources(pod.get("spec", {}))
         metadata = pod.get("metadata", {})
         owner = any(o.get("uid") == uid and o.get("kind") == "Job" and o.get("controller") is True
                     for o in metadata.get("ownerReferences", []))
@@ -454,6 +484,9 @@ def nitro_dispatch(request):
         session = nitro_session(session)
         ttl = request.get("ttl_seconds", 28800)
         require(type(ttl) is int and ttl > 0, "invalid Nitro sandbox TTL")
+        resources = computer_resources(request)
+        if resources is not None:
+            return NitroEks().create(image, session, min(ttl, 28800), request["allocation"], resources)
         return NitroEks().create(image, session, min(ttl, 28800))
     if op == "exec":
         deadline = time.monotonic() + NITRO_STARTUP_SECONDS

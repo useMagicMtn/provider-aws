@@ -82,6 +82,14 @@ fn all_three_traits_dispatch_over_one_persistent_process() {
             sandbox: sandbox.clone(),
         },
         Operation::SandboxSsh { sandbox },
+        Operation::ComputerCreate {
+            template: "image:example/agent:1|cee98b1a-b843-40f1-97d2-1bfc96c9c676".into(),
+            ttl_seconds: 60,
+            allocation: magicmtn_sdk::computer::ComputerAllocation {
+                offering_id: "linux-2cpu-4gib".into(),
+                disk_gib: 20,
+            },
+        },
         Operation::Shutdown,
     ];
     let mut stdin = child.stdin.take().unwrap();
@@ -110,7 +118,7 @@ fn all_three_traits_dispatch_over_one_persistent_process() {
         .lines()
         .map(|l| serde_json::from_str(l).unwrap())
         .collect();
-    assert_eq!(responses.len(), 12);
+    assert_eq!(responses.len(), 13);
     for (i, r) in responses.iter().enumerate() {
         assert_eq!(r.id, i as u64);
         assert_eq!(r.provider, "aws");
@@ -683,4 +691,50 @@ fn configured_host_limit_is_used_by_the_dispatcher() {
     let result = child.wait_with_output().unwrap();
     assert!(!result.status.success());
     assert!(String::from_utf8_lossy(&result.stderr).contains("invalid or oversized RPC frame"));
+}
+
+#[tokio::test]
+async fn selected_computer_resources_cross_the_adapter_boundary() {
+    use magicmtn_sdk::{SandboxBackend, computer::ComputerAllocation};
+    let provider = magicmtn_provider_aws::AwsProvider::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/fake-python.py"
+    ));
+    let allocation = ComputerAllocation {
+        offering_id: "linux-2cpu-4gib".into(),
+        disk_gib: 20,
+    };
+    let sandbox = provider
+        .create_computer(
+            "image:test|cee98b1a-b843-40f1-97d2-1bfc96c9c676",
+            60,
+            &allocation,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        sandbox.metadata.unwrap()["computer_allocation"],
+        json!(allocation)
+    );
+    let capabilities = magicmtn_provider_aws::capabilities();
+    assert_eq!(
+        capabilities.computer_offerings.len(),
+        if cfg!(feature = "bedrock-only") { 0 } else { 5 }
+    );
+    let unavailable = magicmtn_provider_aws::AwsProvider::new("/nonexistent/python");
+    assert!(
+        unavailable
+            .create_computer(
+                "invalid",
+                60,
+                &ComputerAllocation {
+                    disk_gib: 101,
+                    ..allocation
+                }
+            )
+            .await
+            .unwrap_err()
+            .downcast_ref::<ProviderFailure>()
+            .is_some()
+    );
 }

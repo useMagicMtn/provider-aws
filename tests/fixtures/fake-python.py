@@ -24,7 +24,12 @@ elif op == 'prepare_image':
 elif op == 'sandbox_status':
     value = 'running'
 elif op == 'sandbox_create':
+    if 'allocation' in request:
+        assert request['allocation'] == {'offering_id':'linux-2cpu-4gib','disk_gib':20}
+        assert request['resources'] == {'vcpu':2,'ram_mib':4096,'disk_gib':20}
     value = {'provider_id':'mvm-test','status':'PENDING','create_time_ms':None,'metadata':{'region':'us-east-1'}}
+    if 'allocation' in request:
+        value['metadata']['computer_allocation'] = request['allocation']
 elif op == 'exec':
     assert request['command'] == 'echo' and request['args'] == ['literal;雪']
     value = {'stdout':'literal;雪\n','stderr':'','exit_code':0,'elapsed_ms':1,'timed_out':False,'truncated':False}

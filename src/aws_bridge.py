@@ -344,6 +344,43 @@ def endpoint_url(endpoint, identifier, region):
     return value.rstrip("/")
 
 
+def computer_resources(request):
+    """Validate the allocation across the Rust/Python boundary before AWS access."""
+    if 'allocation' not in request and 'resources' not in request:
+        return None
+    allocation, resources = request.get('allocation'), request.get('resources')
+    require(isinstance(allocation, dict) and set(allocation) == {'offering_id', 'disk_gib'}
+            and isinstance(resources, dict) and set(resources) == {'vcpu', 'ram_mib', 'disk_gib'},
+            "invalid computer allocation")
+    require(all(type(resources[k]) is int for k in resources), "invalid computer resource values")
+    cpu, memory, disk = resources['vcpu'], resources['ram_mib'], resources['disk_gib']
+    require((cpu, memory) in ((1, 1024), (1, 2048), (2, 4096), (2, 8192), (4, 8192))
+            and 5 <= disk <= 100 and type(allocation['disk_gib']) is int and allocation['disk_gib'] == disk
+            and allocation['offering_id'] == f"linux-{cpu}cpu-{memory // 1024}gib",
+            "unsupported computer allocation")
+    return resources
+
+
+def validate_microvm_resources(api, image, version, resources):
+    # RunMicrovm has no sizing arguments. Pin the immutable image version whose
+    # baseline matches the election, then let AWS provide its native bursting.
+    if not version:
+        current = api.get_microvm_image(imageIdentifier=image)
+        version = current.get('latestActiveImageVersion')
+        require(isinstance(version, str) and version, "MicroVM image has no active version")
+    prepared = api.get_microvm_image_version(imageIdentifier=image, imageVersion=version)
+    require(prepared.get('imageVersion') == version and prepared.get('state') == 'SUCCESSFUL'
+            and prepared.get('status') == 'ACTIVE', "MicroVM image version is unavailable")
+    baselines = prepared.get('resources', [])
+    require(len(baselines) == 1, "MicroVM image must declare one memory baseline")
+    memory = baselines[0].get('minimumMemoryInMiB')
+    disk_by_memory = {2048: 32, 4096: 64, 8192: 128}
+    require(memory == resources['ram_mib'] and memory in disk_by_memory
+            and memory == resources['vcpu'] * 2048, "MicroVM image CPU or memory differs from the selected offering")
+    require(resources['disk_gib'] <= disk_by_memory[memory], "MicroVM image disk capacity is below the selected budget")
+    return version
+
+
 def dispatch(request):
     op = request["operation"]
     if op == "models_list":
@@ -355,6 +392,7 @@ def dispatch(request):
     if op == "prepare_image":
         return prepare_aws_image(request.get("images"))
     if op == "sandbox_create":
+        computer_resources(request)
         template = request.get("template", "")
         backend = os.environ.get("MAGICMTN_AWS_SANDBOX_BACKEND", "microvm")
         require(backend in ("microvm", "nitro-eks"), "invalid AWS sandbox backend")
@@ -415,14 +453,22 @@ def dispatch(request):
         if sep:
             require(bool(version), "image version required after @")
             options["imageVersion"] = version
+        resources = computer_resources(request)
+        if resources is not None:
+            version = validate_microvm_resources(api, image, version, resources)
+            options["imageVersion"] = version
         # Outbound network and runtime IAM role are host policy, not model input.
         if os.environ.get("MAGICMTN_AWS_MICROVM_EGRESS_CONNECTORS"):
             options["egressNetworkConnectors"] = json.loads(os.environ["MAGICMTN_AWS_MICROVM_EGRESS_CONNECTORS"])
         if os.environ.get("MAGICMTN_AWS_MICROVM_EXECUTION_ROLE_ARN"):
             options["executionRoleArn"] = os.environ["MAGICMTN_AWS_MICROVM_EXECUTION_ROLE_ARN"]
         r = api.run_microvm(**options)
+        metadata = {"region": api.meta.region_name, "image": image, "source_image": source_image, "session": str(session)}
+        if resources is not None:
+            metadata["computer_allocation"] = request["allocation"]
+            metadata["image_version"] = version
         return {"provider_id": r["microvmId"], "status": r["state"], "create_time_ms": None,
-                "metadata": {"region": api.meta.region_name, "image": image, "source_image": source_image, "session": str(session)}}
+                "metadata": metadata}
     identifier = microvm_id(request)
     api = client("lambda-microvms")
     region = (request["sandbox"].get("metadata") or {}).get("region")
