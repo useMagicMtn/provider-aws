@@ -16,28 +16,15 @@
 
 Use AWS with MagicMtn for Bedrock chat and function tools, SageMaker chat and endpoint management, and isolated sandboxes on Lambda MicroVMs or Nitro-enabled EKS.
 
-## Build from source
-
-Use a current stable Rust toolchain with edition 2024 support, Python 3.11 or later, and a sibling `magicmtn` checkout at the public SDK revision in [SDK_REVISION](SDK_REVISION). Run these commands from the AWS provider checkout.
+## Install
 
 ```sh
-test -f .cargo/config.toml || cp .cargo/config.toml.example .cargo/config.toml
-python3 -m venv .venv
-.venv/bin/python -m pip install -r requirements.txt
-export MAGICMTN_AWS_PYTHON="$PWD/.venv/bin/python"
-cargo build --locked
+magic provider install aws
 ```
 
-For a different checkout layout, update the SDK paths in `.cargo/config.toml`. Use `target/debug/magicmtn-provider-aws` as the executable in a MagicMtn SDK host. Registry packages use the MagicMtn credential startup protocol v2. The executable also accepts legacy direct protocol v1 requests. To verify credential-independent discovery, run the following command.
+## Configure
 
-```sh
-printf '%s\n' '{"id":1,"protocol_version":2,"provider":"aws","credential":null,"verify_account":false}' \
-  | ./target/debug/magicmtn-provider-aws
-```
-
-## Connect to AWS
-
-Install the provider with `magic provider install aws` and start your standalone MagicMtn server. Save a private `aws-credentials.json` file containing your access-key pair:
+Start your standalone MagicMtn server. Save your access-key pair in `aws-credentials.json`:
 
 ```json
 {
@@ -47,13 +34,10 @@ Install the provider with `magic provider install aws` and start your standalone
 ```
 
 ```sh
-chmod 600 aws-credentials.json
 magic provider configure aws --secret-file ./aws-credentials.json --option region=us-east-2
 ```
 
-Setup verifies your account through STS and saves nonsecret connection settings separately from the key. Configure a Bedrock role with `--option bedrock_role_arn=ROLE_ARN`. The host discovers selectable models from the configured account and role. Setup and Bedrock selection perform read-only service checks. See the [setup options](USAGE.md#sdk-connection-setup) and [model selection](USAGE.md#bedrock).
-
-Direct library use, the deployment CLI, and legacy protocol v1 use Boto3's host credential chain, including `AWS_PROFILE` and IAM workload roles. Set `MAGICMTN_AWS_PYTHON` to the interpreter from the build steps on your provider host. See [host configuration](USAGE.md#host-configuration) for runtime, role, and sandbox settings.
+For Bedrock, add `--option bedrock_role_arn=ROLE_ARN` to select the invocation role. See the [setup options](USAGE.md#sdk-connection-setup) and [model selection](USAGE.md#bedrock).
 
 | Service                    | How to use it                                                                                                                                                                                                 |
 | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -62,9 +46,39 @@ Direct library use, the deployment CLI, and legacy protocol v1 use Boto3's host 
 | AWS Lambda MicroVMs        | Build an image with the included command agent and map the OCI reference to the MicroVM image. Follow the [MicroVM setup](USAGE.md#lambda-microvms).                                                          |
 | AWS Nitro Sandboxes on EKS | Select the `nitro-eks` backend and an EKS cluster with the isolated sandbox runtime class. Follow the [Nitro EKS setup](USAGE.md#nitro-sandboxes-on-eks).                                                     |
 
-Prepare Canonical for your configured Lambda MicroVM or Nitro backend with `magic images prepare canonical --provider aws`. Preparation validates and pins an existing AWS image built from that Canonical digest. Follow the [prepared-image setup](USAGE.md#prepare-canonical-images) to register the image mapping. Sandbox status observes the current MicroVM state or the owned Nitro Job and pod.
+Prepare Canonical for your configured Lambda MicroVM or Nitro backend with `magic images prepare canonical --provider aws`. Preparation validates and pins an existing AWS image built from that Canonical digest. Follow the [prepared-image setup](USAGE.md#prepare-canonical-images) to register the image mapping. 
 
-For a host dedicated to Bedrock chat over RPC, build with `cargo build --locked --features bedrock-only` and set `MAGICMTN_AWS_BEDROCK_ROLE_ARN` to the role the provider should assume.
+## Computer offerings
+
+Nitro EKS supports these Linux CPU/RAM configurations with disk budgets from 5 to 100 GiB.
+
+| vCPU | RAM   |
+| ---- | ----- |
+| 1    | 1 GiB |
+| 1    | 2 GiB |
+| 2    | 4 GiB |
+| 2    | 8 GiB |
+| 4    | 8 GiB |
+
+For a configured Nitro EKS connection and prepared Canonical image, select resources with:
+
+```sh
+sandbox_id=$(magic computer new --provider aws --image canonical --vcpu 2 --ram 4 --disk 20)
+magic computer exec "$sandbox_id" -- /bin/echo hello
+magic computer terminate "$sandbox_id" --yes
+```
+
+Nitro applies the elected CPU, memory, and disk budget through Kubernetes resource requests and limits. Disk budgets cover writable container files and logs; exceeding them can cause eviction.
+
+Lambda MicroVMs use the baseline configured in their prepared image. Resource-selected creation checks that the image matches the elected CPU and RAM and can satisfy the disk budget before launching.
+
+| vCPU | Image baseline RAM | Disk capacity |
+| ---- | ------------------ | ------------- |
+| 1    | 2 GiB              | 32 GiB        |
+| 2    | 4 GiB              | 64 GiB        |
+| 4    | 8 GiB              | 128 GiB       |
+
+MagicMtn applies its 100 GiB ceiling to selected disk budgets. Lambda retains its native sparse disk capacity and compute bursting. Choose a matching prepared image and resource flags, such as `--vcpu 1 --ram 2 --disk 10`. The default 1 vCPU / 1 GiB selection is available through Nitro EKS.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for development, testing, and packaging.
 

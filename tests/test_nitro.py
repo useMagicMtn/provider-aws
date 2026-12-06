@@ -36,7 +36,7 @@ def connection():
     return value
 
 
-def job_fixture():
+def job_fixture(allocation=None, resources=None):
     value = connection()
     saved = []
 
@@ -49,7 +49,7 @@ def job_fixture():
         return job
 
     value.request = Mock(side_effect=request)
-    result = value.create(IMAGE, SESSION, 60)
+    result = value.create(IMAGE, SESSION, 60, allocation, resources)
     return saved[0], result
 
 
@@ -115,6 +115,25 @@ class NitroTests(unittest.TestCase):
                     self.assertEqual(list(events), [event["object"]])
                 value.opener.open.assert_called_once()
 
+    def test_elapsed_outer_deadline_is_not_rearmed_after_nested_window(self):
+        with patch.object(bridge.time, "monotonic", side_effect=[0, 0, 10]), \
+                patch.object(bridge.signal, "getsignal"), patch.object(bridge.signal, "signal"), \
+                patch.object(bridge.signal, "setitimer", side_effect=[(5, 0), (0, 0)]) as timer:
+            with self.assertRaises(bridge.NitroWaitExpired):
+                with bridge.nitro_deadline(4):
+                    pass
+            self.assertEqual(timer.call_count, 2)
+            self.assertEqual(timer.call_args_list[0].args, (bridge.signal.ITIMER_REAL, 4))
+            self.assertEqual(timer.call_args_list[1].args, (bridge.signal.ITIMER_REAL, 0))
+
+    def test_unelapsed_outer_deadline_is_restored(self):
+        with patch.object(bridge.time, "monotonic", side_effect=[0, 0, 2]), \
+                patch.object(bridge.signal, "getsignal"), patch.object(bridge.signal, "signal"), \
+                patch.object(bridge.signal, "setitimer", side_effect=[(5, 0), (0, 0), (0, 0)]) as timer:
+            with bridge.nitro_deadline(4):
+                pass
+            self.assertEqual(timer.call_args.args, (bridge.signal.ITIMER_REAL, 3))
+
     def test_image_backend_is_opt_in_and_existing_ids_route_independently(self):
         for backend, template in (("nitro-eks", "image:"), ("microvm", "nitro-eks:")):
             request = {"operation": "sandbox_create", "template": template + IMAGE + "|" + SESSION}
@@ -162,6 +181,28 @@ class NitroTests(unittest.TestCase):
         for image, ttl in (("other/image:1", 60), (IMAGE, 61)):
             with self.assertRaises(bridge.ProviderFailure):
                 value.create(image, SESSION, ttl)
+
+    def test_selected_nitro_resources_survive_replay_and_are_checked_on_lifecycle(self):
+        for cpu, ram in [(1, 1024), (1, 2048), (2, 4096), (2, 8192), (4, 8192)]:
+            allocation = {"offering_id": f"linux-{cpu}cpu-{ram // 1024}gib", "disk_gib": 20}
+            resources = {"vcpu": cpu, "ram_mib": ram, "disk_gib": 20}
+            job, saved = job_fixture(allocation, resources)
+            values = {"cpu": str(cpu), "memory": f"{ram // 1024}Gi", "ephemeral-storage": "20Gi"}
+            self.assertEqual(job["spec"]["template"]["spec"]["containers"][0]["resources"],
+                             {"requests": values, "limits": values})
+            value = connection()
+            value.reference(saved)
+            value.request = Mock(return_value=job)
+            self.assertEqual(value.create(IMAGE, SESSION, 60, allocation, resources), saved)
+            with self.assertRaises(bridge.ProviderFailure):
+                value.create(IMAGE, SESSION, 60, {**allocation, "disk_gib": 21}, {**resources, "disk_gib": 21})
+            tampered = copy.deepcopy(job)
+            tampered["spec"]["template"]["spec"]["containers"][0]["resources"]["limits"]["memory"] = "99Gi"
+            with self.assertRaises(bridge.ProviderFailure):
+                value.owned_job(tampered, UID)
+            invalid_pod = {"spec": copy.deepcopy(tampered["spec"]["template"]["spec"])}
+            with self.assertRaises(bridge.ProviderFailure):
+                value.pod_observation(invalid_pod, UID)
 
     def test_create_never_replays_after_unknown_failure(self):
         value = connection()

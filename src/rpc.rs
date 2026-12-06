@@ -110,6 +110,14 @@ pub async fn run(mut backend: AwsProvider) -> Result<()> {
             Operation::SandboxStatus { sandbox } => SandboxBackend::status(&backend, &sandbox)
                 .await
                 .map(Value::SandboxStatus),
+            Operation::ComputerCreate {
+                template,
+                ttl_seconds,
+                allocation,
+            } => backend
+                .create_computer(&template, ttl_seconds, &allocation)
+                .await
+                .map(Value::Sandbox),
             Operation::SandboxCreate {
                 template,
                 ttl_seconds,

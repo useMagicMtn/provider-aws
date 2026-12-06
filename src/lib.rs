@@ -28,6 +28,23 @@ const ADAPTER: &str = concat!(
     include_str!("aws_bridge.py")
 );
 
+/// Linux shapes supported by the sandbox adapters. Lambda image baselines are
+/// validated before launch; Nitro EKS applies the selection to its Pod resources.
+pub fn computer_offerings() -> Vec<magicmtn_sdk::computer::ComputerOffering> {
+    use magicmtn_sdk::computer::{ComputerOffering, OperatingSystem};
+    [(1, 1), (1, 2), (2, 4), (2, 8), (4, 8)]
+        .into_iter()
+        .map(|(vcpu, ram_gib)| ComputerOffering {
+            id: format!("linux-{vcpu}cpu-{ram_gib}gib"),
+            os: OperatingSystem::Linux,
+            vcpu,
+            ram_mib: ram_gib * 1024,
+            min_disk_gib: 5,
+            max_disk_gib: 100,
+        })
+        .collect()
+}
+
 pub fn capabilities() -> Capabilities {
     use magicmtn_sdk::plugin::{InferenceDeploymentOperation as D, SandboxOperation as S};
     let mut result = Capabilities::inference(vec!["chat".into()]);
@@ -36,6 +53,7 @@ pub fn capabilities() -> Capabilities {
     if !cfg!(feature = "bedrock-only") {
         result.inference_deployment_operations =
             vec![D::Create, D::Start, D::Status, D::Stop, D::Delete];
+        result.computer_offerings = computer_offerings();
         result.sandbox_operations = vec![
             S::PrepareImage,
             S::Create,
@@ -231,6 +249,30 @@ impl SandboxBackend for AwsProvider {
         Box::pin(async move {
             ensure!(ttl_seconds > 0, "invalid AWS sandbox TTL");
             Ok(serde_json::from_value(self.call(json!({"operation":"sandbox_create","template":template,"ttl_seconds":ttl_seconds})).await?)?)
+        })
+    }
+    fn create_computer<'a>(
+        &'a self,
+        template: &'a str,
+        ttl_seconds: u32,
+        allocation: &'a magicmtn_sdk::computer::ComputerAllocation,
+    ) -> BoxFuture<'a, ProviderSandbox> {
+        Box::pin(async move {
+            let shape = computer_offerings()
+                .into_iter()
+                .find(|o| o.supports(allocation))
+                .ok_or_else(|| {
+                    diagnostic(
+                        ErrorCode::InvalidRequest,
+                        "unsupported AWS computer allocation",
+                        "sandbox_allocation_invalid",
+                        "Select an advertised offering and a disk budget from 5 to 100 GiB.",
+                        Some("sandbox_create"),
+                    )
+                })?;
+            ensure!(ttl_seconds > 0, "invalid AWS sandbox TTL");
+            Ok(serde_json::from_value(self.call(json!({"operation":"sandbox_create","template":template,"ttl_seconds":ttl_seconds,
+                "allocation":allocation,"resources":{"vcpu":shape.vcpu,"ram_mib":shape.ram_mib,"disk_gib":allocation.disk_gib}})).await?)?)
         })
     }
     fn terminate<'a>(&'a self, sandbox: &'a ProviderSandbox) -> BoxFuture<'a, ()> {

@@ -182,6 +182,8 @@ The session UUID is the launch idempotency token. Create returns the MicroVM ID 
 
 Exec obtains the current endpoint from AWS, ignoring caller endpoint metadata, then creates a one-minute token scoped to port 8080. It probes `/health` for up to 15 seconds and submits one `/exec` POST. Tokens are never persisted or returned. Execution is capped at 30 seconds and 16 KiB retained output across stdout and stderr. The agent drains noisy output and kills the process group on timeout.
 
+Resource-selected Lambda creation validates the immutable image version before calling `RunMicrovm`. The supported integer-vCPU baselines are 1 vCPU / 2 GiB, 2 vCPU / 4 GiB, and 4 vCPU / 8 GiB, with native disk capacities of 32, 64, and 128 GiB respectively. MagicMtn selects a disk budget within 5–100 GiB. A size mismatch fails before VM creation. Select a prepared image with the requested baseline; Lambda sizing is configured during image creation. See [Lambda MicroVM sizing](https://docs.aws.amazon.com/lambda/latest/dg/microvms-images.html).
+
 ## Nitro Sandboxes on EKS
 
 Nitro EKS runs each sandbox as an OCI container in a hardware-isolated pod using `runtimeClassName: isolated-sandbox`. Use an EKS Auto Mode cluster, or provision Nitro-capable nodes following the [AWS isolated pod guide](https://docs.aws.amazon.com/eks/latest/userguide/sandboxing-isolated-setup.html). Install a `kubectl` version compatible with the cluster on the provider host and give that host network access to the EKS API endpoint.
@@ -208,7 +210,7 @@ Each session has a deterministic Job name. Repeating create reconciles an existi
 
 If startup expires, the provider reports the last observed scheduling constraint or image-pull blocker, or `Nitro sandbox is not ready` if neither was observed. A removed or terminating Job fails immediately; `sandbox lifetime expired` indicates its deadline was exceeded. These readiness errors occur before command submission. A command transport failure after submission is not replayed. Cold node provisioning may still exceed 45 seconds; the Job remains available until its lifetime expires.
 
-Jobs use a one-vCPU, 512-MiB container, `restartPolicy: Never`, and a zero retry budget. The requested lifetime becomes `activeDeadlineSeconds`, capped at eight hours and defaulting to eight hours. Kubernetes removes finished Jobs and their pods after five minutes. Lifetime enforcement continues independently of the provider process.
+Resource-selected Jobs use the elected CPU, RAM, and disk budget as equal Kubernetes requests and limits. Disk is accounted as `ephemeral-storage` for writable container files and logs, with eviction on exceeding the budget. Existing unsized creation uses one vCPU and 512 MiB. Jobs use `restartPolicy: Never` and a zero retry budget. The requested lifetime becomes `activeDeadlineSeconds`, capped at eight hours and defaulting to eight hours. Kubernetes removes finished Jobs and their pods after five minutes. Lifetime enforcement continues independently of the provider process.
 
 The pod uses AWS's `sandbox.amazonaws.com/network-isolated: "true"` annotation, which removes the guest network device while retaining exec over vsock. The pod also disables service-account token mounting and drops Linux capabilities. Commands use literal argv with the same 30-second and 16-KiB bounds as Lambda MicroVMs, including process-group cleanup. See the [AWS network isolation guide](https://docs.aws.amazon.com/eks/latest/userguide/sandboxing.html#removing-network-access) for the runtime's device and vsock behavior.
 
