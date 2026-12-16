@@ -12,27 +12,15 @@ jobs:
     defaults:
       run:
         shell: bash
-        working-directory: provider
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          path: provider
-          persist-credentials: false
-      - name: Read SDK revision
-        id: sdk
-        run: echo "revision=$(cat SDK_REVISION)" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          repository: useMagicMtn/provider-sdk
-          ref: ${{ steps.sdk.outputs.revision }}
-          path: provider-sdk
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-      - name: Configure SDK and Python
+      - name: Configure Python
         run: |
-          cp .cargo/config.toml.example .cargo/config.toml
           python3 -m venv .venv
           .venv/bin/python -m pip install -r requirements.txt
       - run: cargo fmt --check
@@ -48,20 +36,9 @@ jobs:
     defaults:
       run:
         shell: bash
-        working-directory: provider
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          path: provider
-          persist-credentials: false
-      - name: Read SDK revision
-        id: sdk
-        run: echo "revision=$(cat SDK_REVISION)" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          repository: useMagicMtn/provider-sdk
-          ref: ${{ steps.sdk.outputs.revision }}
-          path: provider-sdk
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -69,9 +46,8 @@ jobs:
       - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2
         with:
           tool: cargo-llvm-cov@0.9.2
-      - name: Configure SDK and Python
+      - name: Configure Python
         run: |
-          cp .cargo/config.toml.example .cargo/config.toml
           python3 -m venv .venv
           .venv/bin/python -m pip install -r requirements.txt coverage==7.18.0
       - name: Collect Rust coverage in both feature modes
@@ -88,7 +64,6 @@ jobs:
         uses: codecov/codecov-action@0fb7174895f61a3b6b78fc075e0cd60383518dac # v5
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
-          working-directory: provider
           files: coverage-rust.lcov,coverage-python.xml
           disable_search: true
           fail_ci_if_error: true

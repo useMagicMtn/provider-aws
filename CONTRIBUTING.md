@@ -1,20 +1,19 @@
 # Contributing
 
-Follow the [README](README.md) for installation and the [usage guide](USAGE.md) for service configuration. Use the public SDK revision in [SDK_REVISION](SDK_REVISION). Keep `Cargo.lock` committed and make dependency updates deliberately. The Boto3 constraint records the version tested with the `lambda-microvms` service model. The `crt` extra supports credentials obtained through `aws login`.
+Follow the [README](README.md) for installation and the [usage guide](USAGE.md) for service configuration. Keep `Cargo.lock` committed and make dependency updates deliberately. The Boto3 constraint records the version tested with the `lambda-microvms` service model. The `crt` extra supports credentials obtained through `aws login`.
 
 ## Build from source
 
-Use a current stable Rust toolchain with edition 2024 support, Python 3.11 or later, and a sibling `provider-sdk` checkout at the public SDK revision in [SDK_REVISION](SDK_REVISION). Run these commands from the AWS provider checkout.
+Use a current stable Rust toolchain with edition 2024 support and Python 3.11 or later. Cargo downloads [magicmtn-sdk](https://crates.io/crates/magicmtn-sdk) and the [provider framework](https://crates.io/crates/magicmtn-provider-framework) for host tests from crates.io. Run these commands from the AWS provider checkout.
 
 ```sh
-test -f .cargo/config.toml || cp .cargo/config.toml.example .cargo/config.toml
 python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 export MAGICMTN_AWS_PYTHON="$PWD/.venv/bin/python"
 cargo build --locked
 ```
 
-For a different checkout layout, update the SDK paths in `.cargo/config.toml`. Use `target/debug/magicmtn-provider-aws` as the executable in a MagicMtn SDK host. Registry packages use credential startup protocol v4. The executable also accepts credential-aware v2 and legacy direct v1 requests. To verify credential-independent discovery, run the following command.
+Use `target/debug/magicmtn-provider-aws` as the executable in a MagicMtn SDK host. Registry packages use credential startup protocol v4. The executable also accepts credential-aware v2 and legacy direct v1 requests. To verify credential-independent discovery, run the following command.
 
 ```sh
 printf '%s\n' '{"id":1,"protocol_version":2,"provider":"aws","credential":null,"verify_account":false}' \

@@ -35,7 +35,7 @@ Keep changes focused and dependencies stable. Preserve the library build without
 
 ## Compatibility boundaries
 
-- Preserve the read-only setup and image preparation contracts, scoped account/region/cluster identities, and explicit model selection. Keep the SDK revision pinned and discovery independent of Python and AWS.
+- Preserve the read-only setup and image preparation contracts, scoped account/region/cluster identities, and explicit model selection. Keep SDK crate versions pinned in `Cargo.lock` and discovery independent of Python and AWS.
 - Preserve provider name `aws`, legacy protocol v1 compatibility and credential-aware v2/v4, public SDK interfaces, CLI, environment variables, resource IDs, and persisted sandbox metadata.
 - Keep discovery independent of Python, credentials, and network access. Write RPC or CLI JSON to stdout and diagnostics to stderr.
 - Preserve `bedrock-only` chat capabilities, explicit data-plane role requirement, Ohio endpoint, and rejection of SageMaker inference. The library methods and deployment CLI remain available.

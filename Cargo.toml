@@ -14,7 +14,6 @@ include = [
     "examples/*.json",
     "tests/**/*.rs",
     "tests/**/*.py",
-    "SDK_REVISION",
     "Cargo.toml",
     "Cargo.lock",
     "README.md",
@@ -24,7 +23,6 @@ include = [
     ".github/assets/logo-light.svg",
     ".github/assets/logo-dark.svg",
     "AGENTS.md",
-    ".cargo/config.toml.example",
     "requirements.txt",
     "package.sh",
 ]

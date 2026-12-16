@@ -301,6 +301,8 @@ dependencies = [
 [[package]]
 name = "magicmtn-provider-framework"
 version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "58906415de0f6d3f25b902801f6ea61aa176d8d489bfc5890636279e5c28a0d9"
 dependencies = [
  "anyhow",
  "flate2",
@@ -319,6 +321,8 @@ dependencies = [
 [[package]]
 name = "magicmtn-sdk"
 version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "42fe54cfe077b84790c12e8e48c15c9bb93a465271b9fd34de87c38637a98af9"
 dependencies = [
  "anyhow",
  "serde",
