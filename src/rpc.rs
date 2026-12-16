@@ -111,21 +111,23 @@ pub async fn run(mut backend: AwsProvider) -> Result<()> {
                 .await
                 .map(Value::SandboxStatus),
             Operation::ComputerCreate {
+                egress,
                 template,
                 ttl_seconds,
                 allocation,
             } => backend
-                .create_computer(&template, ttl_seconds, &allocation)
+                .create_computer(&template, ttl_seconds, &allocation, &egress)
                 .await
                 .map(Value::Sandbox),
             Operation::SandboxCreate {
+                egress,
                 template,
                 ttl_seconds,
             } => match ttl_seconds {
                 Some(seconds) => {
-                    SandboxBackend::create_with_ttl(&backend, &template, seconds).await
+                    SandboxBackend::create_with_ttl(&backend, &template, seconds, &egress).await
                 }
-                None => SandboxBackend::create(&backend, &template).await,
+                None => SandboxBackend::create(&backend, &template, &egress).await,
             }
             .map(Value::Sandbox),
             Operation::SandboxTerminate { sandbox } => {

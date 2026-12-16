@@ -39,6 +39,7 @@ fn all_three_traits_dispatch_over_one_persistent_process() {
     let operations = vec![
         Operation::Describe,
         Operation::SandboxCreate {
+            egress: magicmtn_sdk::computer::EgressPolicy::Unrestricted,
             template: "image:example/agent:1|cee98b1a-b843-40f1-97d2-1bfc96c9c676".into(),
             ttl_seconds: None,
         },
@@ -83,6 +84,7 @@ fn all_three_traits_dispatch_over_one_persistent_process() {
         },
         Operation::SandboxSsh { sandbox },
         Operation::ComputerCreate {
+            egress: magicmtn_sdk::computer::EgressPolicy::Unrestricted,
             template: "image:example/agent:1|cee98b1a-b843-40f1-97d2-1bfc96c9c676".into(),
             ttl_seconds: 60,
             allocation: magicmtn_sdk::computer::ComputerAllocation {
@@ -218,7 +220,10 @@ async fn embedded_nitro_adapter_rejects_invalid_input_without_aws_dependencies()
 
     let provider = AwsProvider::new("python3");
     let error = provider
-        .create("nitro-eks:example/agent:1|invalid-session")
+        .create(
+            "nitro-eks:example/agent:1|invalid-session",
+            &magicmtn_sdk::computer::EgressPolicy::Unrestricted,
+        )
         .await
         .expect_err("invalid Nitro session must fail before AWS access");
     let error = error
@@ -370,6 +375,7 @@ with tarfile.open(archive) as package:
     let created = client
         .call(
             Operation::SandboxCreate {
+                egress: magicmtn_sdk::computer::EgressPolicy::Unrestricted,
                 template: "image:example/agent:1|cee98b1a-b843-40f1-97d2-1bfc96c9c676".into(),
                 ttl_seconds: Some(60),
             },
@@ -435,6 +441,7 @@ fn bedrock_only_rpc_discovers_and_rejects_non_bedrock_operations_without_python(
     let operations = vec![
         Operation::Describe,
         Operation::SandboxCreate {
+            egress: magicmtn_sdk::computer::EgressPolicy::Unrestricted,
             template: "microvm:image-test|cee98b1a-b843-40f1-97d2-1bfc96c9c676".into(),
             ttl_seconds: None,
         },
@@ -569,7 +576,7 @@ fn broker_startup_discovers_verifies_and_dispatches_without_exposing_credentials
     let operation = if cfg!(feature = "bedrock-only") {
         json!({"name":"infer","arguments":{"request":{"model":{"model":"us.openai.gpt-6.1-sol","provider":"aws","parameters":{"max_tokens":100}},"task":"chat","input":{"messages":[{"role":"user","content":"hi"}]}}}})
     } else {
-        json!({"name":"sandbox_create","arguments":{"template":"image:example/agent:1|cee98b1a-b843-40f1-97d2-1bfc96c9c676", "ttl_seconds":null}})
+        json!({"name":"sandbox_create","arguments":{"egress":"unrestricted","template":"image:example/agent:1|cee98b1a-b843-40f1-97d2-1bfc96c9c676", "ttl_seconds":null}})
     };
     let responses = run(
         &[
@@ -709,6 +716,7 @@ async fn selected_computer_resources_cross_the_adapter_boundary() {
             "image:test|cee98b1a-b843-40f1-97d2-1bfc96c9c676",
             60,
             &allocation,
+            &magicmtn_sdk::computer::EgressPolicy::Unrestricted,
         )
         .await
         .unwrap();
@@ -730,7 +738,8 @@ async fn selected_computer_resources_cross_the_adapter_boundary() {
                 &ComputerAllocation {
                     disk_gib: 101,
                     ..allocation
-                }
+                },
+                &magicmtn_sdk::computer::EgressPolicy::Unrestricted
             )
             .await
             .unwrap_err()

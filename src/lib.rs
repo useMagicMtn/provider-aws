@@ -54,6 +54,7 @@ pub fn capabilities() -> Capabilities {
         result.inference_deployment_operations =
             vec![D::Create, D::Start, D::Status, D::Stop, D::Delete];
         result.computer_offerings = computer_offerings();
+        result.egress = true;
         result.sandbox_operations = vec![
             S::PrepareImage,
             S::Create,
@@ -233,7 +234,16 @@ impl SandboxBackend for AwsProvider {
         })
     }
 
-    fn create<'a>(&'a self, template: &'a str) -> BoxFuture<'a, ProviderSandbox> {
+    fn create<'a>(
+        &'a self,
+        template: &'a str,
+        egress: &'a magicmtn_sdk::computer::EgressPolicy,
+    ) -> BoxFuture<'a, ProviderSandbox> {
+        if !matches!(egress, magicmtn_sdk::computer::EgressPolicy::Unrestricted) {
+            return Box::pin(async {
+                anyhow::bail!("this provider cannot enforce restricted egress")
+            });
+        }
         Box::pin(async move {
             Ok(serde_json::from_value(
                 self.call(json!({"operation":"sandbox_create","template":template}))
@@ -245,7 +255,13 @@ impl SandboxBackend for AwsProvider {
         &'a self,
         template: &'a str,
         ttl_seconds: u32,
+        egress: &'a magicmtn_sdk::computer::EgressPolicy,
     ) -> BoxFuture<'a, ProviderSandbox> {
+        if !matches!(egress, magicmtn_sdk::computer::EgressPolicy::Unrestricted) {
+            return Box::pin(async {
+                anyhow::bail!("this provider cannot enforce restricted egress")
+            });
+        }
         Box::pin(async move {
             ensure!(ttl_seconds > 0, "invalid AWS sandbox TTL");
             Ok(serde_json::from_value(self.call(json!({"operation":"sandbox_create","template":template,"ttl_seconds":ttl_seconds})).await?)?)
@@ -256,7 +272,13 @@ impl SandboxBackend for AwsProvider {
         template: &'a str,
         ttl_seconds: u32,
         allocation: &'a magicmtn_sdk::computer::ComputerAllocation,
+        egress: &'a magicmtn_sdk::computer::EgressPolicy,
     ) -> BoxFuture<'a, ProviderSandbox> {
+        if !matches!(egress, magicmtn_sdk::computer::EgressPolicy::Unrestricted) {
+            return Box::pin(async {
+                anyhow::bail!("this provider cannot enforce restricted egress")
+            });
+        }
         Box::pin(async move {
             let shape = computer_offerings()
                 .into_iter()

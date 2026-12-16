@@ -4,7 +4,7 @@ Follow the [README](README.md) for installation and the [usage guide](USAGE.md) 
 
 ## Build from source
 
-Use a current stable Rust toolchain with edition 2024 support, Python 3.11 or later, and a sibling `magicmtn` checkout at the public SDK revision in [SDK_REVISION](SDK_REVISION). Run these commands from the AWS provider checkout.
+Use a current stable Rust toolchain with edition 2024 support, Python 3.11 or later, and a sibling `provider-sdk` checkout at the public SDK revision in [SDK_REVISION](SDK_REVISION). Run these commands from the AWS provider checkout.
 
 ```sh
 test -f .cargo/config.toml || cp .cargo/config.toml.example .cargo/config.toml
