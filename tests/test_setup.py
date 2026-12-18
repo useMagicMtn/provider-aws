@@ -49,6 +49,27 @@ class SetupTests(unittest.TestCase):
                     bridge.configure_connection({"options": options})
             factory.assert_not_called()
 
+    def test_configure_scopes_workload_binding_to_account_and_region(self):
+        key = "MAGICMTN_AWS_SECRET_BINDINGS"
+        entry = {"role_arn": f"arn:aws:iam::{ACCOUNT}:role/project",
+                 "secret_arn": f"arn:aws:secretsmanager:us-east-1:{ACCOUNT}:secret:project"}
+        connectors = [f"arn:aws:lambda:us-east-1:{ACCOUNT}:network-connector:outbound"]
+        with patch.dict(os.environ, {key: json.dumps({"existing": entry})}, clear=True), patch.object(
+                bridge, "CREDENTIAL", {}), patch.object(bridge, "caller_account", return_value=ACCOUNT):
+            def configure(name, binding):
+                return bridge.configure_connection({"options": {"region": "us-east-1",
+                    "microvm_egress_connectors": json.dumps(connectors),
+                    "secret_bindings": json.dumps({name: binding})}})["configuration"]
+
+            config = configure("new", entry)
+            self.assertEqual(json.loads(config[key]), {"existing": entry, "new": entry})
+            self.assertEqual(json.loads(config["MAGICMTN_AWS_MICROVM_EGRESS_CONNECTORS"]), connectors)
+            wrong_region = dict(entry, secret_arn=entry["secret_arn"].replace("us-east-1", "us-west-2"))
+            for name, binding in [("existing", wrong_region), ("new", wrong_region),
+                                  ("new", dict(entry, role_arn=entry["role_arn"].replace(ACCOUNT, "111111111111")))]:
+                with self.subTest(name=name, binding=binding), self.assertRaises(bridge.ProviderFailure):
+                    configure(name, binding)
+
     def test_verified_account_drift_is_rejected(self):
         sts = Mock(); sts.get_caller_identity.return_value = {"Account": "999999999999"}
         with patch.dict(os.environ, {"MAGICMTN_AWS_ACCOUNT_ID": ACCOUNT}, clear=True), patch.object(bridge, "CREDENTIAL", {}), patch.object(bridge, "client", return_value=sts):

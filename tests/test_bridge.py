@@ -509,6 +509,31 @@ class AgentTests(unittest.TestCase):
             server.server_close()
             thread.join()
 
+    def test_run_hook_loads_once_and_rejects_binding_changes(self):
+        server = agent.ThreadingHTTPServer(("127.0.0.1", 0), agent.Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        url = f"http://127.0.0.1:{server.server_port}/aws/lambda-microvms/runtime/v1/run"
+
+        def run(payload):
+            return urllib.request.urlopen(url, data=json.dumps({"runHookPayload": payload}).encode())
+
+        try:
+            with patch.object(agent, "load_environment", return_value={"TOKEN": "bound"}) as load:
+                for _ in range(2):
+                    with run("first") as response:
+                        self.assertEqual(json.load(response), {"status": "ready"})
+                with self.assertRaises(urllib.error.HTTPError) as rejected:
+                    run("second")
+                self.assertEqual(rejected.exception.code, 500)
+                rejected.exception.close()
+                load.assert_called_once_with("first")
+                self.assertEqual(server.workload_environment, {"TOKEN": "bound"})
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join()
+
     def run_command(self, program, args, timeout=1000, limit=1000):
         with tempfile.TemporaryDirectory() as cwd:
             return agent.execute({"command": program, "args": args, "timeout_ms": timeout, "max_output_bytes": limit}, cwd=cwd)
