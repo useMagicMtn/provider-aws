@@ -693,7 +693,10 @@ fn configured_host_limit_is_used_by_the_dispatcher() {
             "model":{"model":"fixture","parameters":{}},
             "input":{"messages":[{"role":"user","content":"context ".repeat(1000)}]}}}}});
     let mut input = child.stdin.take().unwrap();
-    writeln!(input, "{request}").unwrap();
+    // The dispatcher may reject the oversized frame before the final write.
+    if let Err(error) = writeln!(input, "{request}") {
+        assert_eq!(error.kind(), std::io::ErrorKind::BrokenPipe);
+    }
     drop(input);
     let result = child.wait_with_output().unwrap();
     assert!(!result.status.success());

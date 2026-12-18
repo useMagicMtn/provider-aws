@@ -6,6 +6,7 @@
   "resources": [{ "minimumMemoryInMiB": 2048 }],
   "hooks": {
     "port": 8080,
+    "microvmHooks": {"run": "ENABLED", "runTimeoutInSeconds": 60},
     "microvmImageHooks": {
       "ready": "ENABLED",
       "readyTimeoutInSeconds": 120,

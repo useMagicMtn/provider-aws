@@ -39,6 +39,16 @@ pub fn setup_spec() -> SetupSpec {
                 None,
             ),
             (
+                "microvm_egress_connectors",
+                "JSON list of outbound network connector ARNs for Lambda MicroVMs",
+                None,
+            ),
+            (
+                "secret_bindings",
+                "JSON map of sandbox binding names to role_arn and secret_arn",
+                None,
+            ),
+            (
                 "microvm_images",
                 "JSON map of OCI digest references to prepared MicroVM images",
                 None,

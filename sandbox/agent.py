@@ -1,6 +1,7 @@
 """Bounded command execution over Lambda MicroVM HTTPS or EKS exec stdin."""
 import json
 import os
+import re
 import selectors
 import signal
 import subprocess
@@ -35,7 +36,21 @@ def kill_group(process):
             raise
 
 
-def execute(request, cwd="/workspace"):
+def load_environment(payload):
+    if not payload:
+        return {}
+    import boto3
+    arn = json.loads(payload)["secret_arn"]
+    result = boto3.client("secretsmanager", region_name=arn.split(":")[3]).get_secret_value(SecretId=arn)
+    values = json.loads(result["SecretString"])
+    if result["ARN"] != arn or not isinstance(values, dict) or not all(
+            re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", k) and isinstance(v, str) and "\0" not in v
+            for k, v in values.items()):
+        raise ValueError("invalid secret environment")
+    return values
+
+
+def execute(request, cwd="/workspace", environment=None):
     validate(request)
     start = time.monotonic()
     deadline = start + request["timeout_ms"] / 1000
@@ -44,7 +59,8 @@ def execute(request, cwd="/workspace"):
     timed_out = truncated = killed = False
     process = subprocess.Popen([request["command"], *request["args"]],
                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                               stderr=subprocess.PIPE, start_new_session=True, cwd=cwd)
+                               stderr=subprocess.PIPE, start_new_session=True, cwd=cwd,
+                               env=os.environ | (environment or {}))
     try:
         with selectors.DefaultSelector() as selector:
             for index, stream in enumerate((process.stdout, process.stderr)):
@@ -87,6 +103,7 @@ def execute(request, cwd="/workspace"):
             "timed_out": timed_out, "truncated": truncated}
 
 
+ENVIRONMENT_LOCK = threading.Lock()
 SLOTS = threading.BoundedSemaphore(4)
 
 
@@ -107,6 +124,24 @@ class Handler(BaseHTTPRequestHandler):
         self.respond(200 if ready else 404, {"status": "ok", "agent_version": 1} if ready else {"error": "not found"})
 
     def do_POST(self):
+        if self.path == "/aws/lambda-microvms/runtime/v1/run":
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if not 0 < length <= 8192:
+                    raise ValueError("invalid length")
+                body = json.loads(self.rfile.read(length))
+                with ENVIRONMENT_LOCK:
+                    payload = body.get("runHookPayload")
+                    if hasattr(self.server, "workload_environment"):
+                        if self.server.run_payload != payload:
+                            raise ValueError("run hook payload changed")
+                    else:
+                        self.server.workload_environment = load_environment(payload)
+                        self.server.run_payload = payload
+                self.respond(200, {"status": "ready"})
+            except Exception:
+                self.respond(500, {"error": "could not load workload environment"})
+            return
         if self.path in ("/aws/lambda-microvms/runtime/v1/ready", "/aws/lambda-microvms/runtime/v1/validate"):
             self.respond(200, {"status": "ok", "agent_version": 1})
             return
@@ -122,7 +157,7 @@ class Handler(BaseHTTPRequestHandler):
             if not 0 < length <= 128 * 1024:
                 raise ValueError("invalid request size")
             request = json.loads(self.rfile.read(length))
-            self.respond(200, execute(request))
+            self.respond(200, execute(request, environment=getattr(self.server, "workload_environment", {})))
         except (ValueError, KeyError, TypeError):
             self.respond(400, {"error": "invalid execution request"})
         except Exception:

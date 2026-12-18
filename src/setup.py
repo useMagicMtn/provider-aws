@@ -2,6 +2,8 @@
 from contextlib import contextmanager
 
 SETUP_OPTIONS = {
+    "microvm_egress_connectors": "MAGICMTN_AWS_MICROVM_EGRESS_CONNECTORS",
+    "secret_bindings": "MAGICMTN_AWS_SECRET_BINDINGS",
     "region": "MAGICMTN_AWS_REGION",
     "bedrock_role_arn": "MAGICMTN_AWS_BEDROCK_ROLE_ARN",
     "sandbox_backend": "MAGICMTN_AWS_SANDBOX_BACKEND",
@@ -106,6 +108,19 @@ def configure_connection(request):
         if option in ("region", "nitro_eks_cluster", "nitro_eks_namespace"):
             require(key not in configuration or configuration[key] == value,
                     "configured AWS resource identity cannot be replaced")
+        if option == "microvm_egress_connectors":
+            connectors = json.loads(value)
+            require(isinstance(connectors, list) and len(connectors) <= 10 and
+                    all(isinstance(arn, str) and re.fullmatch(r"arn:aws[a-z-]*:lambda:[a-z0-9-]+:(?:aws|[0-9]{12}):network-connector:[A-Za-z0-9_:/.-]+", arn)
+                        for arn in connectors), "invalid MicroVM egress connectors")
+        if option == "secret_bindings":
+            previous = json.loads(configuration.get(key, "{}"))
+            supplied = json.loads(value)
+            require(isinstance(supplied, dict), "expected a secret binding map")
+            require(all(name not in previous or previous[name] == target for name, target in supplied.items()),
+                    "configured secret binding cannot be replaced")
+            previous.update(supplied)
+            value = json.dumps(previous)
         if option in ("microvm_images", "nitro_images"):
             previous = image_mapping(configuration.get(key, "{}"))
             supplied = image_mapping(value)
@@ -123,6 +138,12 @@ def configure_connection(request):
         bedrock_region()
         account = caller_account()
         configuration["MAGICMTN_AWS_ACCOUNT_ID"] = account
+        for name, entry in json.loads(configuration.get("MAGICMTN_AWS_SECRET_BINDINGS", "{}")).items():
+            require(re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", name) and isinstance(entry, dict)
+                    and set(entry) == {"role_arn", "secret_arn"}, "invalid sandbox secret binding")
+            require(re.fullmatch(rf"arn:aws:iam::{account}:role/[\w+=,.@/-]+", entry["role_arn"])
+                    and re.fullmatch(rf"arn:aws:secretsmanager:{aws_region()}:{account}:secret:[\w/+=.@-]+", entry["secret_arn"]),
+                    "binding must use a role and secret in the configured account and region")
         role = configuration.get("MAGICMTN_AWS_BEDROCK_ROLE_ARN")
         require(not role or re.fullmatch(r"arn:aws:iam::[0-9]{12}:role/[\w+=,.@/-]+", role), "invalid Bedrock role ARN")
         require(not request.get("bedrock_only") or role, "Bedrock-only setup requires a data-plane role")
