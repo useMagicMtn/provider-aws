@@ -283,6 +283,37 @@ class BridgeTests(unittest.TestCase):
             self.assertNotIn("authToken", json.dumps(r))
             stub.assert_no_pending_responses()
 
+    def test_secret_bindings_select_isolated_execution_roles_and_workload_environments(self):
+        session = "cee98b1a-b843-40f1-97d2-1bfc96c9c676"
+        bindings = {name: {"role_arn": f"arn:aws:iam::123456789012:role/{name}",
+                           "secret_arn": f"arn:aws:secretsmanager:us-east-1:123456789012:secret:{name}"}
+                    for name in ("alpha", "beta")}
+        request = {"operation": "sandbox_create", "template": "microvm:image-test@1.0|" + session}
+        client = Mock()
+        client.meta.partition = "aws"
+        client.meta.region_name = "us-east-1"
+        client.run_microvm.return_value = {"microvmId": "mvm-test", "state": "PENDING"}
+        client.get_microvm_image_version.return_value = {"hooks": {"microvmHooks": {"run": "ENABLED"}}}
+        for name, binding in bindings.items():
+            env = {"MAGICMTN_SANDBOX_SECRET_BINDING": name, "MAGICMTN_AWS_SECRET_BINDINGS": json.dumps(bindings)}
+            with patch.dict(os.environ, env, clear=True), patch.object(bridge, "client", return_value=client):
+                bridge.dispatch(request)
+                launch = client.run_microvm.call_args.kwargs
+                self.assertEqual(launch["executionRoleArn"], binding["role_arn"])
+                arn = binding["secret_arn"]
+                client.get_secret_value.return_value = {"ARN": arn, "SecretString": json.dumps({"j": name})}
+                with patch.object(boto3, "client", return_value=client):
+                    environment = agent.load_environment(launch["runHookPayload"])
+                client.get_secret_value.assert_called_with(SecretId=arn)
+                result = agent.execute({"command": sys.executable, "args": ["-c", "import os; print(os.environ['j'])"],
+                                        "timeout_ms": 2000, "max_output_bytes": 100}, cwd="/", environment=environment)
+                self.assertEqual(result["stdout"].strip(), name)
+        client.get_microvm_image_version.return_value = {"hooks": {}}
+        with patch.dict(os.environ, env, clear=True), patch.object(bridge, "client", return_value=client):
+            with self.assertRaises(bridge.ProviderFailure):
+                bridge.dispatch(request)
+        self.assertEqual(client.run_microvm.call_count, 2)
+
     def test_resource_selected_microvm_pins_image_version_and_checks_baseline(self):
         session = "cee98b1a-b843-40f1-97d2-1bfc96c9c676"
         for cpu, memory, disk in [(1, 2048, 10), (2, 4096, 20), (4, 8192, 100)]:

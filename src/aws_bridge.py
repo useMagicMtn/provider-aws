@@ -398,6 +398,7 @@ def dispatch(request):
         require(backend in ("microvm", "nitro-eks"), "invalid AWS sandbox backend")
         if isinstance(template, str) and (template.startswith("nitro-eks:") or
                 (template.startswith("image:") and backend == "nitro-eks")):
+            require(not os.environ.get("MAGICMTN_SANDBOX_SECRET_BINDING"), "secret binding requires a MicroVM")
             return nitro_dispatch(request)
     elif op in ("terminate", "exec", "suspend", "resume", "sandbox_status"):
         identifier = request.get("sandbox", {}).get("provider_id", "")
@@ -462,6 +463,15 @@ def dispatch(request):
             options["egressNetworkConnectors"] = json.loads(os.environ["MAGICMTN_AWS_MICROVM_EGRESS_CONNECTORS"])
         if os.environ.get("MAGICMTN_AWS_MICROVM_EXECUTION_ROLE_ARN"):
             options["executionRoleArn"] = os.environ["MAGICMTN_AWS_MICROVM_EXECUTION_ROLE_ARN"]
+        name = os.environ.get("MAGICMTN_SANDBOX_SECRET_BINDING")
+        if name:
+            bindings = json.loads(os.environ.get("MAGICMTN_AWS_SECRET_BINDINGS", "{}"))
+            require(name in bindings and options.get("imageVersion"), "binding requires a configured name and pinned image")
+            prepared = api.get_microvm_image_version(imageIdentifier=image, imageVersion=options["imageVersion"])
+            require(prepared.get("hooks", {}).get("microvmHooks", {}).get("run") == "ENABLED",
+                    "secret binding requires an image with a run hook")
+            options["executionRoleArn"] = bindings[name]["role_arn"]
+            options["runHookPayload"] = json.dumps({"secret_arn": bindings[name]["secret_arn"]})
         r = api.run_microvm(**options)
         metadata = {"region": api.meta.region_name, "image": image, "source_image": source_image, "session": str(session)}
         if resources is not None:

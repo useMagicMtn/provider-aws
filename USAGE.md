@@ -229,3 +229,16 @@ Mutations, inference, and command execution have automatic retries disabled. Onl
 Runtime discovery lists active `us.openai.*` Bedrock profiles available through the configured Ohio account/role. The full provider also lists in-service, provider-owned SageMaker endpoints carrying their saved model selectors. A configured Bedrock role confines discovery to Bedrock. Grant `bedrock:ListInferenceProfiles` and, for SageMaker discovery, `sagemaker:ListEndpoints` and `sagemaker:ListTags`. Discovery only reads metadata and uses a conservative 4,096-token context budget and 1,024-token output budget because these listings do not report token limits.
 
 MagicMtn caches the returned catalog per provider connection and refreshes it when the provider or connection changes. After changing model availability externally, request an explicit refresh with `POST /v1/provider-connections/{connection-id}/models/refresh` on your MagicMtn control plane, or `POST /v1/pi/catalog/refresh` on the local service. SDK hosts call `InferenceBackend::list_models()` or the `inference_models_list` RPC operation. Provider inspection with `describe` remains offline and credential-free.
+
+## Load a secret into a MicroVM
+
+Store the environment variables for a workload as a JSON object of string values in AWS Secrets Manager. Create a Lambda MicroVM execution role with permission to read that secret and allow the provisioning identity to pass that role. Use a separate scoped role for each set of workload secrets. Enable the run hook in the pinned MicroVM image and include the command agent and Boto3 in the image.
+
+Register an opaque name for the secret and role on the provider connection:
+
+```sh
+magic provider configure aws --secret-file ./aws-credentials.json --option 'secret_bindings={"project-a":{"role_arn":"arn:aws:iam::123456789012:role/project-a","secret_arn":"arn:aws:secretsmanager:us-east-2:123456789012:secret:project-a-ABC123"}}'
+magic computer new --provider aws --image runner --vcpu 1 --ram 2 --disk 10 --secret-binding project-a
+```
+
+The provider sets the execution role for the new MicroVM and sends the secret reference to its run hook. The agent reads the JSON object before the machine enters the running state and supplies its variables to commands. Provisioning credentials stay on the host. Give the guest network access to Secrets Manager through its network connector.
