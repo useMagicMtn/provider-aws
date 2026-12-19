@@ -120,7 +120,7 @@ Read the immutable Canonical manifests for your MagicMtn installation:
 magic --local images list --format json
 ```
 
-Build your AWS image from the selected Canonical platform and record its repository and SHA-256 digest as the source mapping key. Include Python 3, Pi, `/opt/magicmtn/runtime`, the included AWS command agent at `/opt/magicmtn-agent.py`, and writable `/workspace` and `/computer` directories. Nitro Jobs run the image as UID 1000, so prepare those directories for that user. Keep the AWS agent's HTTPS and stdin execution entry points from [sandbox/agent.py](sandbox/agent.py).
+Build your AWS image from the selected Canonical platform and record its repository and SHA-256 digest as the source mapping key. Include Python 3, Pi, `/opt/magicmtn/runtime`, the included AWS command agent at `/opt/magicmtn-agent.py`, and a writable `/computer` directory. Nitro Jobs run the image as UID 1000, so prepare that directory for that user. Keep the AWS agent's HTTPS and stdin execution entry points from [sandbox/agent.py](sandbox/agent.py).
 
 For Lambda MicroVMs, prepare the `linux/arm64` software in a registered MicroVM image with an active successful version. Add its mapping during connection configuration, replacing the placeholders with your source digest and prepared image:
 
@@ -155,7 +155,7 @@ Nitro status verifies the scoped Job and Kubernetes UID, then checks pod ownersh
 
 ## Lambda MicroVMs
 
-Lambda MicroVMs run prebuilt application snapshots. `sandbox/agent.py` supplies the command API on port 8080. The Dockerfile runs it as an unprivileged user. Commands use literal argv, default to `/workspace`, and share the MicroVM's isolation boundary with the agent. Shell execution requires explicit `/bin/sh -c`. SSH, SCP, local Dockerfile builds, and OCI imports are unsupported.
+Lambda MicroVMs run prebuilt application snapshots. `sandbox/agent.py` supplies the command API on port 8080. The Dockerfile runs it as an unprivileged user. Commands use literal argv, default to `/computer`, and share the MicroVM's isolation boundary with the agent. Shell execution requires explicit `/bin/sh -c`. SSH, SCP, local Dockerfile builds, and OCI imports are unsupported.
 
 Edit the [MicroVM image specification](examples/microvm-image.json) with your region, managed base-image ARN, artifact bucket, and image build role. The role must trust `lambda.amazonaws.com` and access the artifact and build logs. Add needed tools to the Dockerfile.
 
@@ -188,7 +188,7 @@ Resource-selected Lambda creation validates the immutable image version before c
 
 Nitro EKS runs each sandbox as an OCI container in a hardware-isolated pod using `runtimeClassName: isolated-sandbox`. Use an EKS Auto Mode cluster, or provision Nitro-capable nodes following the [AWS isolated pod guide](https://docs.aws.amazon.com/eks/latest/userguide/sandboxing-isolated-setup.html). Install a `kubectl` version compatible with the cluster on the provider host and give that host network access to the EKS API endpoint.
 
-Build and push `sandbox/Dockerfile` to your container registry. The image contains Python and `/opt/magicmtn-agent.py`, runs as UID 1000, and owns `/workspace`. Pin the resulting image digest in the session configuration. The provider starts the agent in `--idle` mode and invokes `--stdio` for commands over Kubernetes exec.
+Build and push `sandbox/Dockerfile` to your container registry. The image contains Python and `/opt/magicmtn-agent.py`, runs as UID 1000, and owns `/computer`. Pin the resulting image digest in the session configuration. The provider starts the agent in `--idle` mode and invokes `--stdio` for commands over Kubernetes exec.
 
 Apply the [Nitro EKS RBAC manifest](examples/nitro-eks-rbac.json) with an operator identity. It creates the `magicmtn-sandboxes` namespace and grants the `magicmtn-aws` Kubernetes group access to Jobs, pod discovery, and pod exec in that namespace. Map the provider host's IAM role to this group through an EKS access entry.
 
