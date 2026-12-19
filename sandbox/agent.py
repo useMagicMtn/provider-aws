@@ -50,7 +50,7 @@ def load_environment(payload):
     return values
 
 
-def execute(request, cwd="/workspace", environment=None):
+def execute(request, cwd="/computer", environment=None):
     validate(request)
     start = time.monotonic()
     deadline = start + request["timeout_ms"] / 1000
@@ -167,7 +167,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    os.makedirs("/workspace", exist_ok=True)
+    os.makedirs("/computer", exist_ok=True)
     if sys.argv[1:] == ["--stdio"]:
         try:
             request = json.loads(sys.stdin.buffer.read(128 * 1024 + 1))
