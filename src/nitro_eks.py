@@ -485,12 +485,11 @@ def nitro_dispatch(request):
             image = mapping.get(image, image)
         require(isinstance(image, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9/_.:@-]{0,511}", image), "invalid Nitro OCI image")
         session = nitro_session(session)
-        ttl = request.get("ttl_seconds", 28800)
-        require(type(ttl) is int and ttl > 0, "invalid Nitro sandbox TTL")
+        ttl = nitro_ttl(request)
         resources = computer_resources(request)
         if resources is not None:
-            return NitroEks().create(image, session, min(ttl, 28800), request["allocation"], resources)
-        return NitroEks().create(image, session, min(ttl, 28800))
+            return NitroEks().create(image, session, ttl, request["allocation"], resources)
+        return NitroEks().create(image, session, ttl)
     if op == "exec":
         deadline = time.monotonic() + NITRO_STARTUP_SECONDS
         try:

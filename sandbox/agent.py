@@ -235,7 +235,7 @@ if __name__ == "__main__":
         ecs_stdio()
     elif len(sys.argv) == 3 and sys.argv[1] == "--ecs-idle":
         ttl = int(sys.argv[2])
-        if not 1 <= ttl <= 28800:
+        if not 0 < ttl < 2**32:
             sys.exit(1)
         time.sleep(ttl)
     elif sys.argv[1:] == ["--vsock"]:

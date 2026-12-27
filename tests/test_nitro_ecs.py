@@ -4,6 +4,7 @@ import io
 import json
 import os
 from pathlib import Path
+import runpy
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -145,6 +146,12 @@ class EcsTests(unittest.TestCase):
         self.assertEqual(result["artifact"], IMAGE)
         self.assertEqual(result["configuration"], {})
 
+    def test_essential_container_waits_for_the_full_requested_lifetime(self):
+        with patch.object(agent.sys, "argv", ["agent.py", "--ecs-idle", "90000"]), \
+                patch.object(agent.os, "makedirs"), patch.object(agent.time, "sleep") as sleep:
+            runpy.run_path(str(ROOT / "sandbox/agent.py"), run_name="__main__")
+        sleep.assert_called_once_with(90000)
+
     def test_launch_status_and_termination(self):
         self.connection()
         self.ecs.add_response("run_task", {"tasks": [DESCRIPTION]}, {
@@ -154,7 +161,7 @@ class EcsTests(unittest.TestCase):
                                      "securityGroups": ["sg-12345678"], "assignPublicIp": "DISABLED"}},
             "enableExecuteCommand": True, "startedBy": SESSION, "clientToken": SESSION, "tags": TAGS,
             "overrides": {"containerOverrides": [{"name": "sandbox", "command":
-                          ["python3", "-I", "/opt/magicmtn-agent.py", "--ecs-idle", "28800"]}]}})
+                          ["python3", "-I", "/opt/magicmtn-agent.py", "--ecs-idle", "90000"]}]}})
         sandbox = bridge.dispatch(CREATE)
         self.assertEqual(sandbox["provider_id"], SANDBOX["provider_id"])
         self.assertEqual(sandbox["metadata"]["computer_resources"], CREATE["resources"])
