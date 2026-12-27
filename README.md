@@ -14,7 +14,7 @@
 
 # AWS provider for MagicMtn
 
-Use AWS with MagicMtn for Bedrock chat and function tools, SageMaker chat and endpoint management, and isolated sandboxes on Lambda MicroVMs or Nitro-enabled EKS.
+Use AWS with MagicMtn for Bedrock chat and function tools, SageMaker chat and endpoint management, and isolated sandboxes on Lambda MicroVMs, ECS Managed Instances, EC2 with Firecracker, or EKS.
 
 ## Install
 
@@ -44,13 +44,15 @@ For Bedrock, add `--option bedrock_role_arn=ROLE_ARN` to select the invocation r
 | Amazon Bedrock             | Set provider `aws`, task `chat`, and a `us.openai.*` inference profile. See the [Bedrock request example](USAGE.md#bedrock) and [IAM permissions](USAGE.md#permissions-and-failures).                         |
 | Amazon SageMaker           | Invoke a chat endpoint or manage real-time and CPU serverless deployments with the `deployment` CLI. See [endpoint setup](USAGE.md#sagemaker) and the [deployment walkthrough](USAGE.md#sagemaker-lifecycle). |
 | AWS Lambda MicroVMs        | Build an image with the included command agent and map the OCI reference to the MicroVM image. Follow the [MicroVM setup](USAGE.md#lambda-microvms).                                                          |
+| AWS Nitro Sandboxes on ECS | Select `nitro-ecs` to launch isolated tasks from a pinned ECR image on [ECS Managed Instances](NITRO.md#ecs-managed-instances).                                                                               |
+| AWS Nitro Sandboxes on EC2 | Select `nitro-ec2` to run [Firecracker on an EC2 parent](NITRO.md#ec2-with-firecracker) with a private disk per sandbox.                                                                                      |
 | AWS Nitro Sandboxes on EKS | Select the `nitro-eks` backend and an EKS cluster with the isolated sandbox runtime class. Follow the [Nitro EKS setup](USAGE.md#nitro-sandboxes-on-eks).                                                     |
 
 Prepare Canonical for your configured Lambda MicroVM or Nitro backend with `magic images prepare canonical --provider aws`. Preparation validates and pins an existing AWS image built from that Canonical digest. Follow the [prepared-image setup](USAGE.md#prepare-canonical-images) to register the image mapping. 
 
 ## Computer offerings
 
-Nitro EKS supports these Linux CPU/RAM configurations with disk budgets from 5 to 100 GiB.
+Nitro EKS and EC2 with Firecracker support these Linux CPU/RAM configurations with disk budgets from 5 to 100 GiB.
 
 | vCPU | RAM   |
 | ---- | ----- |
@@ -60,7 +62,7 @@ Nitro EKS supports these Linux CPU/RAM configurations with disk budgets from 5 t
 | 2    | 8 GiB |
 | 4    | 8 GiB |
 
-For a configured Nitro EKS connection and prepared Canonical image, select resources with:
+With a prepared Canonical image, create and use a Nitro computer.
 
 ```sh
 sandbox_id=$(magic computer new --provider aws --image canonical --vcpu 2 --ram 4 --disk 20)
@@ -68,7 +70,7 @@ magic computer exec "$sandbox_id" -- /bin/echo hello
 magic computer terminate "$sandbox_id" --yes
 ```
 
-Nitro applies the elected CPU, memory, and disk budget through Kubernetes resource requests and limits. Disk budgets cover writable container files and logs; exceeding them can cause eviction.
+ECS uses the CPU and memory in the pinned task definition and a fixed 20 GiB disk. EC2 uses a writable copy of the prepared guest filesystem. EKS applies CPU, memory, and disk budgets through Kubernetes resource requests and limits.
 
 Lambda MicroVMs use the baseline configured in their prepared image. Resource-selected creation checks that the image matches the elected CPU and RAM and can satisfy the disk budget before launching.
 

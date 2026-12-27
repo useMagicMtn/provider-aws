@@ -23,6 +23,8 @@ Use focused tests while iterating. Run `./package.sh` and the ignored archive co
 - `src/inference.rs`: Bedrock/SageMaker routing, chat/tool normalization, validation.
 - `src/aws_bridge.py`: Boto3 calls, STS role assumption, ownership checks, SageMaker lifecycle, MicroVM endpoint validation, and authenticated agent calls.
 - `src/nitro_eks.py`: embedded EKS Nitro Job lifecycle, cluster-bound STS auth, ownership and UID checks, and bounded Kubernetes exec with credentials in pipes.
+- `src/nitro.py`, `src/nitro_ecs.py`, `src/nitro_ec2.py`: scoped Nitro references, ECS Managed Instances tasks and the EC2 worker client.
+- `sandbox/firecracker_host.py`, `sandbox/*.service`: local Nitro worker, Firecracker lifecycle and guest vsock service.
 - `src/rpc.rs`: combined persistent protocol v1 and credential-aware v2/v4 dispatcher.
 - `src/main.rs`: RPC entry point and explicit deployment CLI.
 - `sandbox/agent.py`, `sandbox/Dockerfile`: bounded command execution and image.

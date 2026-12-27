@@ -23,13 +23,18 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 const ADAPTER: &str = concat!(
     include_str!("nitro_eks.py"),
     "\n",
+    include_str!("nitro.py"),
+    "\n",
+    include_str!("nitro_ecs.py"),
+    "\n",
+    include_str!("nitro_ec2.py"),
+    "\n",
     include_str!("setup.py"),
     "\n",
     include_str!("aws_bridge.py")
 );
 
-/// Linux shapes supported by the sandbox adapters. Lambda image baselines are
-/// validated before launch; Nitro EKS applies the selection to its Pod resources.
+/// Backend-specific image, task and host constraints are checked before launch.
 pub fn computer_offerings() -> Vec<magicmtn_sdk::computer::ComputerOffering> {
     use magicmtn_sdk::computer::{ComputerOffering, OperatingSystem};
     [(1, 1), (1, 2), (2, 4), (2, 8), (4, 8)]

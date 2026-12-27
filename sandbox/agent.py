@@ -1,9 +1,11 @@
-"""Bounded command execution over Lambda MicroVM HTTPS or EKS exec stdin."""
+"""Bounded commands over Lambda HTTPS, EKS stdin, ECS Exec or Firecracker vsock."""
+import base64
 import json
 import os
 import re
 import selectors
 import signal
+import socket
 import subprocess
 import sys
 import threading
@@ -166,6 +168,61 @@ class Handler(BaseHTTPRequestHandler):
             SLOTS.release()
 
 
+def ecs_stdio():
+    # ECS Exec starts the agent as root even when the task runs as uid 1000.
+    if os.geteuid() == 0:
+        os.setgroups([])
+        os.setgid(1000)
+        os.setuid(1000)
+    if os.geteuid() != 1000:
+        raise ValueError("expected sandbox user")
+    os.environ["HOME"] = "/home/sandbox"
+    for name in list(os.environ):
+        if name.startswith("AWS_"):
+            del os.environ[name]
+    if sys.stdin.isatty():
+        import tty
+        tty.setraw(sys.stdin.fileno())
+    print("\nMM-READY", flush=True)
+    signal.alarm(45)
+    line = sys.stdin.buffer.readline(768 * 1024)
+    if not line.endswith(b"\n"):
+        raise ValueError("invalid ECS Exec frame")
+    result = execute(json.loads(base64.b64decode(line.strip(), validate=True)))
+    payload = json.dumps(result, ensure_ascii=False).encode()
+    print("MM-RESULT " + base64.b64encode(payload).decode(), flush=True)
+
+
+def vsock_connection(conn):
+    try:
+        with conn, conn.makefile("rb") as reader:
+            conn.settimeout(5)
+            raw = reader.readline(192 * 1024)
+            if not raw.endswith(b"\n"):
+                return
+            request = json.loads(raw)
+            result = {"agent_version": 1} if request is None else execute(request)
+            conn.sendall(json.dumps(result, ensure_ascii=False).encode() + b"\n")
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    finally:
+        SLOTS.release()
+
+
+def serve_vsock():
+    if os.geteuid() != 1000:
+        raise ValueError("run the Firecracker agent as uid 1000")
+    with socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM) as server:
+        server.bind((socket.VMADDR_CID_ANY, 8080))
+        server.listen(8)
+        while True:
+            conn, peer = server.accept()
+            if peer[0] != 2 or not SLOTS.acquire(blocking=False):
+                conn.close()
+                continue
+            threading.Thread(target=vsock_connection, args=(conn,), daemon=True).start()
+
+
 if __name__ == "__main__":
     os.makedirs("/computer", exist_ok=True)
     if sys.argv[1:] == ["--stdio"]:
@@ -174,6 +231,15 @@ if __name__ == "__main__":
             json.dump(execute(request), sys.stdout)
         except Exception:
             sys.exit(1)
+    elif sys.argv[1:] == ["--ecs-stdio"]:
+        ecs_stdio()
+    elif len(sys.argv) == 3 and sys.argv[1] == "--ecs-idle":
+        ttl = int(sys.argv[2])
+        if not 1 <= ttl <= 28800:
+            sys.exit(1)
+        time.sleep(ttl)
+    elif sys.argv[1:] == ["--vsock"]:
+        serve_vsock()
     elif sys.argv[1:] == ["--idle"]:
         while True:
             signal.pause()

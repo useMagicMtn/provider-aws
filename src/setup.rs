@@ -30,7 +30,7 @@ pub fn setup_spec() -> SetupSpec {
         for (name, description, default) in [
             (
                 "sandbox_backend",
-                "Sandbox backend: microvm or nitro-eks",
+                "Sandbox backend: microvm, nitro-eks, nitro-ecs or nitro-ec2",
                 Some("microvm"),
             ),
             (
@@ -56,6 +56,41 @@ pub fn setup_spec() -> SetupSpec {
             (
                 "nitro_images",
                 "JSON map of OCI digest references to prepared ECR image digests",
+                None,
+            ),
+            (
+                "nitro_ecs_cluster",
+                "ECS cluster name for isolated tasks",
+                None,
+            ),
+            (
+                "nitro_ecs_capacity_provider",
+                "ECS Managed Instances capacity provider with Nitro Enclaves enabled",
+                None,
+            ),
+            (
+                "nitro_ecs_task_definition",
+                "Revision-qualified isolated ECS task definition ARN",
+                None,
+            ),
+            (
+                "nitro_ecs_subnets",
+                "Comma-separated private subnet IDs for isolated tasks",
+                None,
+            ),
+            (
+                "nitro_ecs_security_groups",
+                "Comma-separated security group IDs for isolated tasks",
+                None,
+            ),
+            (
+                "nitro_ec2_instance",
+                "EC2 instance ID of the local Firecracker parent",
+                None,
+            ),
+            (
+                "firecracker_images",
+                "JSON map of OCI digest references to prepared Firecracker manifest digests",
                 None,
             ),
             (
