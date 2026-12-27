@@ -188,6 +188,17 @@ class Ec2Tests(unittest.TestCase):
             bridge.dispatch(terminate)
         self.assertFalse(self.worker.machines[SESSION]["stop"].is_set())
 
+    def test_day_long_sandbox_keeps_its_deadline_across_duplicate_requests(self):
+        before = time.monotonic()
+        sandbox = self.launch(ttl_seconds=86400)
+        deadline = self.worker.machines[SESSION]["expires"]
+        self.assertGreaterEqual(deadline, before + 86400)
+        self.assertLessEqual(deadline, time.monotonic() + 86400)
+        self.assertEqual(self.launch(ttl_seconds=86400), sandbox)
+        self.assertEqual(self.worker.machines[SESSION]["expires"], deadline)
+        with self.assertRaises(bridge.ProviderFailure):
+            self.launch(ttl_seconds=86401)
+
     def test_expiry_removes_process_and_disk_without_provider(self):
         self.launch(ttl_seconds=1)
         proc = self.worker.machines[SESSION]["process"]

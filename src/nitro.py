@@ -1,10 +1,17 @@
-"""Shared lifecycle and identity checks for the ECS and EC2 Nitro adapters."""
+"""Shared Nitro lifetime policy and lifecycle checks for ECS and EC2."""
 
 NITRO_BACKENDS = ("nitro-ecs", "nitro-ec2")
 SANDBOX_BACKENDS = ("microvm", "nitro-eks", *NITRO_BACKENDS)
 # The standard host allows the command timeout plus 30 seconds. Leave
 # 10 seconds for the transport and the remaining margin for process startup.
 NITRO_READY_SECONDS = 16
+
+
+def nitro_ttl(request):
+    # The SDK uses u32 seconds. Eight hours is the fallback for callers that omit it.
+    ttl = request.get("ttl_seconds", 8 * 60 * 60)
+    require(type(ttl) is int and 0 < ttl < 2**32, "invalid Nitro sandbox TTL")
+    return ttl
 
 
 def image_setting(backend):
@@ -41,12 +48,11 @@ def managed_nitro(request, backend):
         images = image_mapping(os.environ.get(image_setting(backend), "{}"))
         require(source in images and re.fullmatch(r"[^|]+@sha256:[0-9a-f]{64}", source),
                 "configure a prepared Nitro image for the requested OCI digest")
-        ttl = request.get("ttl_seconds", 28800)
-        require(type(ttl) is int and ttl > 0, "invalid Nitro sandbox TTL")
+        ttl = nitro_ttl(request)
         resources = computer_resources(request)
         api = nitro_backend(backend, caller_account())
         artifact = images[source]
-        identifier = api.create(artifact, session, min(ttl, 28800), resources)
+        identifier = api.create(artifact, session, ttl, resources)
         metadata = {"backend": backend, "region": api.region, "image": artifact, "session": session}
         if resources:
             metadata.update(computer_resources=resources, computer_allocation=request["allocation"])

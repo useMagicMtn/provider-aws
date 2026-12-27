@@ -100,4 +100,4 @@ magic computer terminate "$sandbox_id" --yes
 
 Preparation verifies the pinned ECR image and task revision or the local kernel and disk bundle. The provider reports `running` when the ECS Exec agent or guest command channel is ready. Execution waits up to 16 seconds for startup. Cold capacity can take longer. A readiness error means the workload command was never submitted. After a transport timeout, check the outcome before resubmitting. The provider sends a command at most once per request.
 
-The maximum requested lifetime is eight hours. On ECS the essential container exits at its deadline. On EC2 the worker stops the process and removes its private disk. Use explicit termination to release capacity early. The cluster and parent infrastructure have their own lifecycle and billing.
+Both backends honor the [sandbox lifetime](USAGE.md#sandbox-lifetime) requested by the host. On ECS the essential container exits at its deadline. On EC2 the worker stops the process and removes its private disk. Use explicit termination to release capacity early. The cluster and parent infrastructure have their own lifecycle and billing.

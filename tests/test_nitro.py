@@ -144,18 +144,31 @@ class NitroTests(unittest.TestCase):
             bridge.dispatch({"operation": "terminate", "sandbox": SANDBOX})
             dispatch.assert_called_once()
 
-    def test_invalid_templates_fail_before_aws_and_ttl_is_capped(self):
+    def test_invalid_templates_and_lifetimes_fail_before_aws(self):
         with patch.object(bridge, "NitroEks") as factory:
             for template in ("nitro-eks:image", "nitro-eks:image|bad", "nitro-eks:bad image|" + SESSION,
                              "nitro-eks:image|00000000-0000-0000-0000-000000000000"):
                 with self.subTest(template=template), self.assertRaises(bridge.ProviderFailure):
                     bridge.dispatch({"operation": "sandbox_create", "template": template})
-            for ttl in (True, 0, -1, "30"):
+            for ttl in (True, 0, -1, "30", 2**32):
                 with self.assertRaises(bridge.ProviderFailure):
                     bridge.dispatch({"operation": "sandbox_create", "template": "nitro-eks:" + IMAGE + "|" + SESSION, "ttl_seconds": ttl})
             factory.assert_not_called()
-            bridge.dispatch({"operation": "sandbox_create", "template": "nitro-eks:" + IMAGE + "|" + SESSION, "ttl_seconds": 999999})
-            factory.return_value.create.assert_called_once_with(IMAGE, SESSION, 28800)
+
+    def test_job_deadline_uses_the_requested_lifetime_or_legacy_default(self):
+        create = {"operation": "sandbox_create", "template": "nitro-eks:" + IMAGE + "|" + SESSION}
+        sized = {"allocation": {"offering_id": "linux-2cpu-4gib", "disk_gib": 20},
+                 "resources": {"vcpu": 2, "ram_mib": 4096, "disk_gib": 20}}
+        for options, expected in (({}, 28800), ({"ttl_seconds": 999999}, 999999),
+                                  ({**sized, "ttl_seconds": 86400}, 86400)):
+            value = connection()
+            job, _ = job_fixture(options.get("allocation"), options.get("resources"))
+            job["spec"]["activeDeadlineSeconds"] = expected
+            value.request = Mock(side_effect=[None, job])
+            with self.subTest(options=options), patch.object(bridge, "NitroEks", return_value=value):
+                bridge.dispatch({**create, **options})
+                submitted = value.request.call_args.args[2]
+                self.assertEqual(submitted["spec"]["activeDeadlineSeconds"], expected)
 
     def test_job_enforces_nitro_isolation_and_expires_without_host_polling(self):
         job, result = job_fixture()

@@ -122,7 +122,7 @@ class Worker:
 
     def launch(self, request):
         session, ttl = request["session"], request["ttl"]
-        check(type(ttl) is int and 1 <= ttl <= 28800)
+        check(type(ttl) is int and 0 < ttl < 2**32)
         spec = (request["image"], request["resources"], ttl)
         # A duplicate request must never change the original deadline or disk.
         with self.lock:
