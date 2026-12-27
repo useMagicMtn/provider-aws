@@ -458,15 +458,18 @@ def nitro_exec(api, pod, request):
         os.close(config_read)
         if config_write is not None:
             os.close(config_write)
-    result = json.loads(raw)
+    return nitro_result(json.loads(raw), body["max_output_bytes"])
+
+
+def nitro_result(result, limit):
     require(isinstance(result, dict) and isinstance(result.get("stdout"), str)
             and isinstance(result.get("stderr"), str)
-            and len(result["stdout"].encode()) + len(result["stderr"].encode()) <= body["max_output_bytes"]
+            and len(result["stdout"].encode()) + len(result["stderr"].encode()) <= limit
             and type(result.get("timed_out")) is bool and type(result.get("truncated")) is bool
             and type(result.get("elapsed_ms")) is int and result["elapsed_ms"] >= 0
             and (result.get("exit_code") is None or type(result["exit_code"]) is int),
             "invalid Nitro exec response")
-    return result
+    return {key: result.get(key) for key in ("stdout", "stderr", "timed_out", "truncated", "elapsed_ms", "exit_code")}
 
 
 def nitro_dispatch(request):

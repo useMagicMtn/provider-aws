@@ -1,6 +1,6 @@
 # Contributing
 
-Follow the [README](README.md) for installation and the [usage guide](USAGE.md) for service configuration. Keep `Cargo.lock` committed and make dependency updates deliberately. The Boto3 constraint records the version tested with the `lambda-microvms` service model. The `crt` extra supports credentials obtained through `aws login`.
+Follow the [README](README.md) for installation and the [usage guide](USAGE.md) for service configuration. Keep `Cargo.lock` committed and make dependency updates deliberately. The Boto3 constraint records the version tested with the Lambda MicroVMs and ECS Nitro Sandboxes service models. The `crt` extra supports credentials obtained through `aws login`.
 
 ## Build from source
 
@@ -31,6 +31,8 @@ The Rust library implements `ProviderSetup`, `SandboxBackend`, `InferenceBackend
 The `bedrock-only` feature confines RPC capabilities to Bedrock chat and requires an IAM role for Bedrock invocation. Public sandbox and deployment library methods and deployment CLI commands remain available in this build. Apply IAM permissions appropriate to the operations the host should perform.
 
 ## Verification
+
+The ECS tests check request shapes against Botocore and use a local Session Manager plugin fixture. The EC2 tests run the worker on a temporary Unix socket, substitute a process for Firecracker and exercise the guest agent over its socket protocol. To validate on hardware, follow the [Nitro setup](NITRO.md) in a dedicated account, run the sample command, then verify the task stops or the worker removes the process and its private disk. Check that stopping a sandbox leaves the parent or capacity provider available.
 
 ```sh
 cargo fmt --check

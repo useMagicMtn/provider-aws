@@ -1,0 +1,26 @@
+{
+  "family": "magicmtn-sandbox",
+  "requiresCompatibilities": ["MANAGED_INSTANCES"],
+  "networkMode": "awsvpc",
+  "trustedExecutionConfiguration": {
+    "isolationMode": "ISOLATED_SANDBOX"
+  },
+  "cpu": "2048",
+  "memory": "4096",
+  "runtimePlatform": {
+    "operatingSystemFamily": "LINUX",
+    "cpuArchitecture": "X86_64"
+  },
+  "taskRoleArn": "arn:aws:iam::123456789012:role/sandbox-exec-channels",
+  "executionRoleArn": "arn:aws:iam::123456789012:role/sandbox-image-pull",
+  "containerDefinitions": [
+    {
+      "name": "sandbox",
+      "image": "123456789012.dkr.ecr.us-east-2.amazonaws.com/prepared/canonical@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "user": "1000:1000",
+      "essential": true,
+      "workingDirectory": "/computer",
+      "command": ["python3", "-I", "/opt/magicmtn-agent.py", "--ecs-idle", "3600"]
+    }
+  ]
+}

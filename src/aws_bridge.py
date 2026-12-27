@@ -395,13 +395,17 @@ def dispatch(request):
         computer_resources(request)
         template = request.get("template", "")
         backend = os.environ.get("MAGICMTN_AWS_SANDBOX_BACKEND", "microvm")
-        require(backend in ("microvm", "nitro-eks"), "invalid AWS sandbox backend")
+        require(backend in SANDBOX_BACKENDS, "invalid AWS sandbox backend")
+        if backend in NITRO_BACKENDS:
+            return managed_nitro(request, backend)
         if isinstance(template, str) and (template.startswith("nitro-eks:") or
                 (template.startswith("image:") and backend == "nitro-eks")):
             require(not os.environ.get("MAGICMTN_SANDBOX_SECRET_BINDING"), "secret binding requires a MicroVM")
             return nitro_dispatch(request)
     elif op in ("terminate", "exec", "suspend", "resume", "sandbox_status"):
         identifier = request.get("sandbox", {}).get("provider_id", "")
+        if isinstance(identifier, str) and identifier.partition("/")[0] in NITRO_BACKENDS:
+            return managed_nitro(request, identifier.partition("/")[0])
         if isinstance(identifier, str) and identifier.startswith("nitro-eks/"):
             return nitro_dispatch(request)
     if op.startswith("deployment_"):

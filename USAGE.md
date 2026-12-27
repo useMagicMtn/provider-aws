@@ -13,7 +13,7 @@ Set configuration on the provider host and restart long-running hosts after chan
 | `MAGICMTN_AWS_MICROVM_IMAGES`                    | JSON map from exact OCI image references to prebuilt Lambda MicroVM image identifiers, preferably version-pinned.                                   |
 | `MAGICMTN_AWS_MICROVM_EGRESS_CONNECTORS`         | Optional JSON list of outbound network connector ARNs. No outbound networking is requested by default.                                              |
 | `MAGICMTN_AWS_MICROVM_EXECUTION_ROLE_ARN`        | Optional IAM permissions explicitly available to code inside the MicroVM.                                                                           |
-| `MAGICMTN_AWS_SANDBOX_BACKEND`                   | Backend for `image:` templates: `microvm` (default) or `nitro-eks`.                                                                                 |
+| `MAGICMTN_AWS_SANDBOX_BACKEND`                   | Select `microvm` (default), `nitro-eks`, `nitro-ecs`, or `nitro-ec2` for `image:` templates.                                                        |
 | `MAGICMTN_AWS_NITRO_EKS_CLUSTER`                 | EKS cluster name for Nitro Sandboxes.                                                                                                               |
 | `MAGICMTN_AWS_NITRO_EKS_NAMESPACE`               | Nitro workload namespace; defaults to `magicmtn-sandboxes`.                                                                                         |
 | `MAGICMTN_AWS_KUBECTL`                           | Path to `kubectl` on the provider host; defaults to `kubectl`.                                                                                      |
@@ -34,20 +34,29 @@ The provider implements the shared `ProviderSetup` contract. Account verificatio
 
 Pass setup options through `magic provider configure aws --secret-file ./aws-credentials.json --option NAME=VALUE`:
 
-| Option                | Purpose                                                                                      |
-| --------------------- | -------------------------------------------------------------------------------------------- |
-| `region`              | Region for Lambda MicroVM, ECR, EKS, and SageMaker resources; defaults to `us-east-2`.       |
-| `bedrock_role_arn`    | IAM role assumed for Bedrock; required by the `bedrock-only` build.                          |
-| `sandbox_backend`     | `microvm` or `nitro-eks`; defaults to `microvm`.                                             |
-| `sandbox_platform`    | `linux/arm64` for MicroVMs; `linux/amd64` or `linux/arm64` for prepared Nitro images.        |
-| `microvm_images`      | JSON map from OCI references to prepared Lambda MicroVM image IDs or ARNs, with versions.    |
-| `nitro_images`        | JSON map from OCI references to prepared ECR image digest references.                        |
-| `nitro_eks_cluster`   | Existing EKS cluster with the `isolated-sandbox` runtime class.                              |
-| `nitro_eks_namespace` | Existing Kubernetes namespace; defaults to `magicmtn-sandboxes`.                             |
+| Option                        | Purpose                                                                                          |
+| ----------------------------- | ------------------------------------------------------------------------------------------------ |
+| `region`                      | Resource region for Lambda MicroVMs, ECR, EKS, ECS, EC2, and SageMaker. Defaults to `us-east-2`. |
+| `bedrock_role_arn`            | IAM role assumed for Bedrock; required by the `bedrock-only` build.                              |
+| `sandbox_backend`             | Choose `microvm` (default), `nitro-eks`, `nitro-ecs`, or `nitro-ec2`.                            |
+| `sandbox_platform`            | `linux/arm64` for MicroVMs; `linux/amd64` or `linux/arm64` for prepared Nitro images.            |
+| `microvm_images`              | JSON map from OCI references to prepared Lambda MicroVM image IDs or ARNs, with versions.        |
+| `nitro_images`                | JSON map of OCI references to prepared ECR image digests for EKS and ECS.                        |
+| `nitro_eks_cluster`           | Existing EKS cluster with the `isolated-sandbox` runtime class.                                  |
+| `nitro_eks_namespace`         | Existing Kubernetes namespace; defaults to `magicmtn-sandboxes`.                                 |
+| `nitro_ecs_cluster`           | Name of an existing ECS cluster.                                                                 |
+| `nitro_ecs_capacity_provider` | Name of the Nitro-enabled ECS Managed Instances capacity provider.                               |
+| `nitro_ecs_task_definition`   | Full ARN of an isolated task definition, including its revision.                                 |
+| `nitro_ecs_subnets`           | Comma-separated private subnet IDs.                                                              |
+| `nitro_ecs_security_groups`   | Comma-separated task security group IDs.                                                         |
+| `nitro_ec2_instance`          | Instance ID of the local Firecracker parent.                                                     |
+| `firecracker_images`          | JSON map of OCI references to prepared EC2 kernel and filesystem bundle digests.                 |
 
 Setup pins `MAGICMTN_AWS_ACCOUNT_ID`, saves the resource region as `MAGICMTN_AWS_REGION`, and saves Bedrock's Ohio entry point as `MAGICMTN_AWS_BEDROCK_REGION=us-east-2`. Resource services can therefore use a different region from Bedrock. Existing pinned account, region, cluster, namespace, and image mapping identities are preserved during reconfiguration. Additional image mappings can be added, and the default sandbox backend can be selected explicitly. Use a separate connection to select another resource scope.
 
-For Nitro, setup reads the selected cluster, namespace, and runtime class, then pins its ARN and certificate hash together with the namespace and runtime class UIDs. Apply the [RBAC example](examples/nitro-eks-rbac.json) before configuration; it includes read-only discovery access scoped to the selected namespace and runtime class. Subsequent verification checks the saved identities. Setup uses existing IAM roles, clusters, namespaces, runtime classes, and images.
+See [Nitro on ECS and EC2](NITRO.md) for network, IAM, task definition, and Firecracker host requirements. Setup checks the selected resources in place.
+
+For Nitro EKS, setup reads the selected cluster, namespace, and runtime class, then pins its ARN and certificate hash together with the namespace and runtime class UIDs. Apply the [RBAC example](examples/nitro-eks-rbac.json) before configuration; it includes read-only discovery access scoped to the selected namespace and runtime class. Subsequent verification checks the saved identities. Setup uses existing IAM roles, clusters, namespaces, runtime classes, and images.
 
 ## Inference
 
@@ -133,7 +142,7 @@ magic images prepare canonical --provider aws
 
 Preparation reads the image version, checks its account, region, active state, and ARM64 architecture, and returns a version-pinned launch mapping. An unversioned registered image mapping is resolved to its current active version and saved with that version. Existing mappings for other sessions remain available.
 
-For Nitro, build and publish an agent image based on the matching Canonical platform to your account's ECR registry. Map the Canonical source digest to that prepared ECR digest:
+For Nitro EKS, build and publish an agent image based on the matching Canonical platform to your account's ECR registry. Map the Canonical source digest to that prepared ECR digest:
 
 ```sh
 magic provider configure aws --secret-file ./aws-credentials.json \
@@ -145,13 +154,13 @@ magic provider configure aws --secret-file ./aws-credentials.json \
 magic images prepare canonical --provider aws
 ```
 
-Nitro preparation verifies the account-scoped ECR digest and saves the mapping for `image:` templates. Record the platform matching your prepared image and EKS runtime. Preparation uses read-only AWS APIs; image building and upload follow the service-specific steps below.
+Nitro EKS preparation verifies the account-scoped ECR digest and saves the mapping for `image:` templates. Record the platform matching your prepared image and EKS runtime. Preparation uses read-only AWS APIs; image building and upload follow the service-specific steps below.
 
 ## Sandbox status
 
 `SandboxBackend::status` and `Operation::SandboxStatus` observe the resource through its configured backend. A running MicroVM reports `running`, a suspended MicroVM reports `stopped`, and a terminated or explicitly absent MicroVM reports `missing`. Pending and transitional states return a readiness error. Authentication failures, service failures, and unknown states remain errors.
 
-Nitro status verifies the scoped Job and Kubernetes UID, then checks pod ownership, runtime class, and readiness. A ready owned pod reports `running`; a finished Job reports `stopped`; an absent Job reports `missing`. Scheduling, image-pull, and termination transitions return readiness errors. Status performs read-only requests and keeps the resource lifetime and ownership checks used by execution and termination.
+Nitro EKS status verifies the scoped Job and Kubernetes UID, then checks pod ownership, runtime class, and readiness. A ready owned pod reports `running`; a finished Job reports `stopped`; an absent Job reports `missing`. Scheduling, image-pull, and termination transitions return readiness errors. Status performs read-only requests and keeps the resource lifetime and ownership checks used by execution and termination.
 
 ## Lambda MicroVMs
 
@@ -216,7 +225,7 @@ The pod uses AWS's `sandbox.amazonaws.com/network-isolated: "true"` annotation, 
 
 ## Permissions and failures
 
-Connection verification needs STS `GetCallerIdentity`. MicroVM preparation needs `lambda:GetMicrovmImage` and `lambda:GetMicrovmImageVersion`; Nitro preparation needs `ecr:DescribeImages` on the prepared repository. Bedrock model selection needs `bedrock:GetInferenceProfile` under the same invocation role as inference.
+Connection verification needs STS `GetCallerIdentity`. MicroVM preparation needs `lambda:GetMicrovmImage` and `lambda:GetMicrovmImageVersion`; ECS and EKS preparation need `ecr:DescribeImages` on the prepared repository. Direct EC2 preparation uses `ec2:DescribeInstances` and verifies the local bundle. Bedrock model selection needs `bedrock:GetInferenceProfile` under the same invocation role as inference.
 
 The host needs `lambda:RunMicrovm`, `lambda:GetMicrovm`, `lambda:TerminateMicrovm`, and `lambda:CreateMicrovmAuthToken`, with `lambda:SuspendMicrovm`/`lambda:ResumeMicrovm` for those library methods. Connector use additionally needs `lambda:PassNetworkConnector`. CLI commands use `lambda-microvms`, while IAM actions use `lambda:`. Image building/upload needs separate S3, build-role, and appropriate `iam:PassRole` permissions.
 

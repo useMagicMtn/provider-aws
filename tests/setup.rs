@@ -76,6 +76,20 @@ fn credential_free_discovery_advertises_setup_and_selectable_models() {
     let setup = manifest.capabilities.setup.as_ref().unwrap();
     assert!(setup.options.contains_key("region"));
     assert!(setup.options.contains_key("bedrock_role_arn"));
+    for key in [
+        "nitro_ecs_cluster",
+        "nitro_ecs_capacity_provider",
+        "nitro_ecs_task_definition",
+        "nitro_ecs_subnets",
+        "nitro_ecs_security_groups",
+        "nitro_ec2_instance",
+        "firecracker_images",
+    ] {
+        assert_eq!(
+            setup.options.contains_key(key),
+            !cfg!(feature = "bedrock-only")
+        );
+    }
     assert_eq!(
         setup.options.contains_key("sandbox_backend"),
         !cfg!(feature = "bedrock-only")

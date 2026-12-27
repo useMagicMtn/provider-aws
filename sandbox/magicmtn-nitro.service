@@ -1,0 +1,26 @@
+[Unit]
+Description=MagicMtn EC2 Nitro Firecracker worker
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=magicmtn-nitro
+Group=magicmtn-nitro
+SupplementaryGroups=ne
+RuntimeDirectory=magicmtn-nitro
+RuntimeDirectoryMode=0750
+StateDirectory=magicmtn-nitro
+StateDirectoryMode=0700
+UMask=0077
+Environment=PATH=/usr/local/bin:/usr/bin:/usr/sbin
+ExecStart=/usr/bin/python3 -I /opt/magicmtn-nitro/firecracker_host.py
+KillMode=control-group
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

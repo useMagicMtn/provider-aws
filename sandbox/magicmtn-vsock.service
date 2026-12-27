@@ -1,0 +1,14 @@
+[Unit]
+Description=MagicMtn guest command agent
+After=local-fs.target
+
+[Service]
+User=1000
+Group=1000
+WorkingDirectory=/computer
+ExecStart=/usr/bin/python3 -I /opt/magicmtn-agent.py --vsock
+NoNewPrivileges=true
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
